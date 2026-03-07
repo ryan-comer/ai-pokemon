@@ -73,8 +73,8 @@ func _on_delete_world_pressed():
 func _on_start_world_pressed():
 	if selected_world:
 		GameManager.current_world = selected_world
-		# Transition to the generation screen to start making assets
-		get_tree().change_scene_to_file("res://ui/generation_screen.tscn")
+		# Transition to the save selection screen before playing
+		get_tree().change_scene_to_file("res://ui/save_select.tscn")
 
 func _on_pokedex_pressed():
 	if selected_world:

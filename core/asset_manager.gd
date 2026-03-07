@@ -6,6 +6,8 @@ const SAVE_DIR = "user://generated_assets/"
 const IMAGE_DIR = "user://generated_images/"
 const WORLDS_DIR = "user://worlds/"
 const SAVES_DIR = "user://saves/"
+const ZONES_DIR = "user://zones/"
+const ATLAS_DIR = "user://zones/atlases/"
 
 func _ready():
 	# Ensure directories exist
@@ -18,6 +20,10 @@ func _ready():
 		dir.make_dir(WORLDS_DIR)
 	if not dir.dir_exists(SAVES_DIR):
 		dir.make_dir(SAVES_DIR)
+	if not dir.dir_exists(ZONES_DIR):
+		dir.make_dir(ZONES_DIR)
+	if not dir.dir_exists(ATLAS_DIR):
+		dir.make_dir(ATLAS_DIR)
 
 func save_pokemon_data(pokemon: PokemonData) -> void:
 	var dict = pokemon.to_dict()
@@ -199,6 +205,13 @@ func get_all_game_worlds() -> Array[GameWorldData]:
 
 func save_player_data(save_data: PlayerSaveData) -> void:
 	var dict = save_data.to_dict()
+	
+	if save_data.image_texture:
+		var img_path = IMAGE_DIR + "player_" + save_data.save_id + ".png"
+		var err = save_data.image_texture.get_image().save_png(img_path)
+		if err == OK:
+			dict["image_path"] = img_path
+			
 	var file_path = SAVES_DIR + save_data.save_id + ".json"
 	var file = FileAccess.open(file_path, FileAccess.WRITE)
 	if file:
@@ -230,5 +243,80 @@ func load_player_data(save_id: String) -> PlayerSaveData:
 			seen_ids.append(str(sid))
 		save_data.seen_pokemon_ids = seen_ids
 		
+		if data.has("image_path"):
+			var img_path = data["image_path"]
+			if FileAccess.file_exists(img_path):
+				var img = Image.new()
+				if img.load(img_path) == OK:
+					save_data.image_texture = ImageTexture.create_from_image(img)
+		
 		return save_data
+	return null
+
+func get_all_saves_for_world(world_id: String) -> Array[PlayerSaveData]:
+	var saves: Array[PlayerSaveData] = []
+	var dir = DirAccess.open(SAVES_DIR)
+	if dir:
+		dir.list_dir_begin()
+		var file_name = dir.get_next()
+		while file_name != "":
+			if not dir.current_is_dir() and file_name.ends_with(".json"):
+				var save_id = file_name.replace(".json", "")
+				var save_data = load_player_data(save_id)
+				if save_data and save_data.world_id == world_id:
+					saves.append(save_data)
+			file_name = dir.get_next()
+	return saves
+
+func delete_player_data(save_id: String) -> void:
+	var file_path = SAVES_DIR + save_id + ".json"
+	if FileAccess.file_exists(file_path):
+		var dir = DirAccess.open(SAVES_DIR)
+		dir.remove(save_id + ".json")
+		print("Deleted save: ", save_id)
+
+func save_zone_data(zone: ZoneGenerationData) -> void:
+	var dict = zone.to_dict()
+	
+	if zone.atlas_texture:
+		var img_path = ATLAS_DIR + zone.zone_id + "_atlas.png"
+		var err = zone.atlas_texture.get_image().save_png(img_path)
+		if err == OK:
+			dict["atlas_path"] = img_path
+		else:
+			print("Error saving atlas to ", img_path)
+			
+	var file_path = ZONES_DIR + zone.zone_id + ".json"
+	var file = FileAccess.open(file_path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(dict, "\t"))
+		file.close()
+
+func load_zone_data(zone_id: String) -> ZoneGenerationData:
+	var file_path = ZONES_DIR + zone_id + ".json"
+	if not FileAccess.file_exists(file_path):
+		return null
+		
+	var file = FileAccess.open(file_path, FileAccess.READ)
+	var json_string = file.get_as_text()
+	file.close()
+	
+	var json = JSON.new()
+	if json.parse(json_string) == OK:
+		var data = json.data
+		var z = ZoneGenerationData.new()
+		z.zone_id = data.get("zone_id", "")
+		z.tile_dictionary = data.get("tile_dictionary", {})
+		z.grid = data.get("grid", [])
+		z.npc_placements = data.get("npc_placements", [])
+		
+		if data.has("atlas_path"):
+			var img_path = data["atlas_path"]
+			if FileAccess.file_exists(img_path):
+				var img = Image.new()
+				if img.load(img_path) == OK:
+					z.atlas_texture = ImageTexture.create_from_image(img)
+					
+		return z
+		
 	return null
