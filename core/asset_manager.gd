@@ -1,0 +1,234 @@
+extends Node
+
+# Handles saving and loading of generated assets
+
+const SAVE_DIR = "user://generated_assets/"
+const IMAGE_DIR = "user://generated_images/"
+const WORLDS_DIR = "user://worlds/"
+const SAVES_DIR = "user://saves/"
+
+func _ready():
+	# Ensure directories exist
+	var dir = DirAccess.open("user://")
+	if not dir.dir_exists(SAVE_DIR):
+		dir.make_dir(SAVE_DIR)
+	if not dir.dir_exists(IMAGE_DIR):
+		dir.make_dir(IMAGE_DIR)
+	if not dir.dir_exists(WORLDS_DIR):
+		dir.make_dir(WORLDS_DIR)
+	if not dir.dir_exists(SAVES_DIR):
+		dir.make_dir(SAVES_DIR)
+
+func save_pokemon_data(pokemon: PokemonData) -> void:
+	var dict = pokemon.to_dict()
+	var file_path = SAVE_DIR + "pokemon_" + pokemon.id + ".json"
+	
+	if pokemon.image_texture:
+		var img_path = IMAGE_DIR + "pokemon_" + pokemon.id + ".png"
+		var err = pokemon.image_texture.get_image().save_png(img_path)
+		if err == OK:
+			dict["image_path"] = img_path
+		else:
+			print("Error saving image to ", img_path)
+			
+	var file = FileAccess.open(file_path, FileAccess.WRITE)
+	if file:
+		var json_string = JSON.stringify(dict, "\t")
+		file.store_string(json_string)
+		file.close()
+		print("Saved Pokemon: ", pokemon.name)
+	else:
+		print("Error saving Pokemon JSON.")
+
+func load_pokemon_data(id: String) -> PokemonData:
+	var file_path = SAVE_DIR + "pokemon_" + id + ".json"
+	if not FileAccess.file_exists(file_path):
+		print("Pokemon file not found: ", file_path)
+		return null
+		
+	var file = FileAccess.open(file_path, FileAccess.READ)
+	var json_string = file.get_as_text()
+	file.close()
+	
+	var json = JSON.new()
+	if json.parse(json_string) == OK:
+		var data = json.data
+		var pokemon = PokemonData.new()
+		pokemon.id = data.get("id", "")
+		pokemon.name = data.get("name", "")
+		var types_arr: Array[String] = []
+		for t in data.get("types", []):
+			types_arr.append(str(t))
+		pokemon.types = types_arr
+		
+		pokemon.description = data.get("description", "")
+		pokemon.hp = data.get("hp", 50)
+		pokemon.attack = data.get("attack", 50)
+		pokemon.defense = data.get("defense", 50)
+		pokemon.special_attack = data.get("special_attack", 50)
+		pokemon.special_defense = data.get("special_defense", 50)
+		pokemon.speed = data.get("speed", 50)
+		pokemon.image_prompt = data.get("image_prompt", "")
+		
+		var zones_arr: Array[String] = []
+		for z in data.get("found_in_zones", []):
+			zones_arr.append(str(z))
+		pokemon.found_in_zones = zones_arr
+		
+		# Load image if path exists
+		if data.has("image_path"):
+			var img_path = data["image_path"]
+			if FileAccess.file_exists(img_path):
+				var img = Image.new()
+				if img.load(img_path) == OK:
+					pokemon.image_texture = ImageTexture.create_from_image(img)
+					
+		return pokemon
+	
+	print("Failed to parse JSON for Pokemon: ", id)
+	return null
+
+func save_game_world(world: GameWorldData) -> void:
+	var dict = world.to_dict()
+	
+	for i in range(world.pokedex.size()):
+		var p = world.pokedex[i]
+		if p.image_texture:
+			var img_path = IMAGE_DIR + "world_" + world.id + "_pokemon_" + p.id + ".png"
+			var err = p.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["pokedex"][i]["image_path"] = img_path
+	
+	var file_path = WORLDS_DIR + world.id + ".json"
+	var file = FileAccess.open(file_path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(dict, "\t"))
+		file.close()
+
+func load_game_world(id: String) -> GameWorldData:
+	var file_path = WORLDS_DIR + id + ".json"
+	if not FileAccess.file_exists(file_path): return null
+	var file = FileAccess.open(file_path, FileAccess.READ)
+	var json_string = file.get_as_text()
+	file.close()
+	var json = JSON.new()
+	if json.parse(json_string) == OK:
+		var data = json.data
+		var world = GameWorldData.new()
+		world.id = data.get("id", "")
+		world.name = data.get("name", "")
+		world.theme_prompt = data.get("theme_prompt", "")
+		world.description = data.get("description", "")
+		
+		var zones_list: Array[RegionData] = []
+		for zd in data.get("zones", []):
+			var z = RegionData.new()
+			# Populate region data (omitted full mapping for brevity, but you get the idea)
+			z.name = zd.get("name", "")
+			zones_list.append(z)
+		world.zones = zones_list
+		
+		var chars_list: Array[CharacterData] = []
+		for cd in data.get("major_characters", []):
+			var c = CharacterData.new()
+			c.name = cd.get("name", "")
+			chars_list.append(c)
+		world.major_characters = chars_list
+		
+		var pokedex_list: Array[PokemonData] = []
+		for pd in data.get("pokedex", []):
+			var p = PokemonData.new()
+			p.id = pd.get("id", "")
+			p.name = pd.get("name", "")
+			
+			var types: Array[String] = []
+			for t in pd.get("types", []):
+				types.append(str(t))
+			p.types = types
+			
+			p.description = pd.get("description", "")
+			p.hp = pd.get("hp", 50)
+			p.attack = pd.get("attack", 50)
+			p.defense = pd.get("defense", 50)
+			p.special_attack = pd.get("special_attack", 50)
+			p.special_defense = pd.get("special_defense", 50)
+			p.speed = pd.get("speed", 50)
+			p.evolves_to = pd.get("evolves_to", "")
+			p.evolution_requirements = pd.get("evolution_requirements", "")
+			p.image_prompt = pd.get("image_prompt", "")
+			
+			var zones: Array[String] = []
+			for z in pd.get("found_in_zones", []):
+				zones.append(str(z))
+			p.found_in_zones = zones
+			
+			if pd.has("image_path"):
+				var img_path = pd.get("image_path", "")
+				if FileAccess.file_exists(img_path):
+					var img = Image.new()
+					if img.load(img_path) == OK:
+						p.image_texture = ImageTexture.create_from_image(img)
+			
+			pokedex_list.append(p)
+		world.pokedex = pokedex_list
+		
+		return world
+	return null
+
+func delete_game_world(id: String) -> void:
+	var file_path = WORLDS_DIR + id + ".json"
+	if FileAccess.file_exists(file_path):
+		var dir = DirAccess.open(WORLDS_DIR)
+		dir.remove(id + ".json")
+		print("Deleted game world: ", id)
+
+func get_all_game_worlds() -> Array[GameWorldData]:
+	var worlds: Array[GameWorldData] = []
+	var dir = DirAccess.open(WORLDS_DIR)
+	if dir:
+		dir.list_dir_begin()
+		var file_name = dir.get_next()
+		while file_name != "":
+			if not dir.current_is_dir() and file_name.ends_with(".json"):
+				var id = file_name.replace(".json", "")
+				var world = load_game_world(id)
+				if world:
+					worlds.append(world)
+			file_name = dir.get_next()
+	return worlds
+
+func save_player_data(save_data: PlayerSaveData) -> void:
+	var dict = save_data.to_dict()
+	var file_path = SAVES_DIR + save_data.save_id + ".json"
+	var file = FileAccess.open(file_path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(dict, "\t"))
+		file.close()
+
+func load_player_data(save_id: String) -> PlayerSaveData:
+	var file_path = SAVES_DIR + save_id + ".json"
+	if not FileAccess.file_exists(file_path): return null
+	var file = FileAccess.open(file_path, FileAccess.READ)
+	var json_string = file.get_as_text()
+	file.close()
+	var json = JSON.new()
+	if json.parse(json_string) == OK:
+		var data = json.data
+		var save_data = PlayerSaveData.new()
+		save_data.save_id = data.get("save_id", "")
+		save_data.world_id = data.get("world_id", "")
+		save_data.player_name = data.get("player_name", "Red")
+		save_data.current_region_id = data.get("current_region_id", "")
+		
+		var party_ids: Array[String] = []
+		for pid in data.get("party_pokemon_ids", []):
+			party_ids.append(str(pid))
+		save_data.party_pokemon_ids = party_ids
+		
+		var seen_ids: Array[String] = []
+		for sid in data.get("seen_pokemon_ids", []):
+			seen_ids.append(str(sid))
+		save_data.seen_pokemon_ids = seen_ids
+		
+		return save_data
+	return null

@@ -1,0 +1,13 @@
+# Godot-specific ignores
+.godot/
+!res://.godot/uid_cache.bin
+
+# Mono-specific ignores
+.mono/
+data_*/
+mono_crash.*.json
+
+# System/tool-specific ignores
+.DS_Store
+Thumbs.db
+Desktop.ini

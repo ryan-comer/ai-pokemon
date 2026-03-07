@@ -1,0 +1,85 @@
+extends Control
+
+@onready var theme_prompt = $VBoxContainer/HBoxContainer/ThemePrompt
+@onready var generate_world_button = $VBoxContainer/HBoxContainer/GenerateWorldButton
+@onready var status_label = $VBoxContainer/StatusLabel
+@onready var world_list = $VBoxContainer/WorldList
+@onready var start_world_button = $VBoxContainer/HBoxContainer2/StartWorldButton
+@onready var pokedex_button = $VBoxContainer/HBoxContainer2/ViewPokedexButton
+@onready var delete_world_button = $VBoxContainer/HBoxContainer2/DeleteWorldButton
+@onready var settings_button = $VBoxContainer/SettingsButton
+
+var worlds: Array[GameWorldData] = []
+var selected_world: GameWorldData
+
+func _ready():
+	generate_world_button.pressed.connect(_on_generate_world_pressed)
+	start_world_button.pressed.connect(_on_start_world_pressed)
+	pokedex_button.pressed.connect(_on_pokedex_pressed)
+	delete_world_button.pressed.connect(_on_delete_world_pressed)
+	settings_button.pressed.connect(_on_settings_pressed)
+	world_list.item_selected.connect(_on_world_selected)
+	
+	AIOperations.generation_progress.connect(_on_generation_progress)
+	AIOperations.world_generated.connect(_on_world_generated)
+	AIOperations.error_occurred.connect(_on_error_occurred)
+	
+	_load_existing_worlds()
+
+func _load_existing_worlds():
+	worlds = AssetManager.get_all_game_worlds()
+	world_list.clear()
+	for world in worlds:
+		if world.name != "":
+			world_list.add_item(world.name + " (" + world.theme_prompt + ")")
+
+func _on_generate_world_pressed():
+	if theme_prompt.text.is_empty():
+		return
+		
+	generate_world_button.disabled = true
+	start_world_button.disabled = true
+	AIOperations.generate_game_world(theme_prompt.text)
+
+func _on_generation_progress(msg: String):
+	status_label.text = msg
+
+func _on_world_generated(world: GameWorldData):
+	status_label.text = "World Generated: " + world.name
+	generate_world_button.disabled = false
+	
+	AssetManager.save_game_world(world)
+	_load_existing_worlds()
+
+func _on_error_occurred(msg: String):
+	status_label.text = "Error: " + msg
+	generate_world_button.disabled = false
+
+func _on_world_selected(index: int):
+	selected_world = worlds[index]
+	start_world_button.disabled = false
+	pokedex_button.disabled = false
+	delete_world_button.disabled = false
+
+func _on_delete_world_pressed():
+	if selected_world:
+		AssetManager.delete_game_world(selected_world.id)
+		selected_world = null
+		start_world_button.disabled = true
+		pokedex_button.disabled = true
+		delete_world_button.disabled = true
+		_load_existing_worlds()
+
+func _on_start_world_pressed():
+	if selected_world:
+		GameManager.current_world = selected_world
+		# Transition to the generation screen to start making assets
+		get_tree().change_scene_to_file("res://ui/generation_screen.tscn")
+
+func _on_pokedex_pressed():
+	if selected_world:
+		GameManager.current_world = selected_world
+		get_tree().change_scene_to_file("res://ui/pokedex_viewer.tscn")
+
+func _on_settings_pressed():
+	get_tree().change_scene_to_file("res://ui/settings_menu.tscn")

@@ -1,0 +1,31 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[animation]
+
+compatibility/default_parent_skeleton_in_mesh_instance_3d=true
+
+[application]
+
+config/name="AI Pokemon Framework"
+run/main_scene="res://ui/main_menu.tscn"
+config/features=PackedStringArray("4.6", "Forward Plus")
+config/icon="res://icon.svg"
+
+[autoload]
+
+SettingsManager="*res://core/settings_manager.gd"
+GameManager="*res://core/game_manager.gd"
+AssetManager="*res://core/asset_manager.gd"
+AIOperations="*res://generators/generator_orchestrator.gd"
+
+[dotnet]
+
+project/assembly_name="ai-pokemon"

@@ -1,0 +1,74 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmr32k6xqndqu"]
+
+[ext_resource type="Script" path="res://ui/generation_screen.gd" id="1_script"]
+
+[node name="GenerationScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_script")
+
+[node name="VBoxContainer" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Spacer" type="Control" parent="VBoxContainer"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+
+[node name="TitleBox" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+alignment = 1
+
+[node name="Label" type="Label" parent="VBoxContainer/TitleBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "World Generation Pipeline"
+
+[node name="InputArea" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+alignment = 1
+
+[node name="PromptEdit" type="LineEdit" parent="VBoxContainer/InputArea"]
+custom_minimum_size = Vector2(400, 0)
+layout_mode = 2
+placeholder_text = "Enter a theme: Cyberpunk, Fantasy, etc"
+
+[node name="GenerateButton" type="Button" parent="VBoxContainer/InputArea"]
+layout_mode = 2
+text = "Generate Game World"
+
+[node name="ProgressArea" type="VBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="ProgressBar" type="ProgressBar" parent="VBoxContainer/ProgressArea"]
+layout_mode = 2
+max_value = 100.0
+step = 1.0
+
+[node name="StatusLabel" type="RichTextLabel" parent="VBoxContainer/ProgressArea"]
+layout_mode = 2
+size_flags_vertical = 3
+text = "Awaiting input..."
+scroll_following = true
+
+[node name="HBoxContainer" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+alignment = 1
+
+[node name="BackButton" type="Button" parent="VBoxContainer/HBoxContainer"]
+layout_mode = 2
+text = "Back to Menu"
+
+[node name="ViewWorldButton" type="Button" parent="VBoxContainer/HBoxContainer"]
+layout_mode = 2
+text = "View World Details (WIP)"
+disabled = true
