@@ -1,0 +1,274 @@
+[gd_scene format=3 uid="uid://combatscreen"]
+
+[ext_resource type="Script" path="res://ui/combat_screen.gd" id="1_script"]
+
+[node name="CombatScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_script")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.8, 0.9, 0.8, 1)
+
+[node name="BattleArea" type="Control" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_bottom = -200.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="EnemySprite" type="TextureRect" parent="BattleArea"]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -336.0
+offset_top = 40.0
+offset_right = -80.0
+offset_bottom = 296.0
+grow_horizontal = 0
+expand_mode = 1
+stretch_mode = 5
+
+[node name="EnemyInfo" type="PanelContainer" parent="BattleArea"]
+layout_mode = 0
+offset_left = 50.0
+offset_top = 50.0
+offset_right = 350.0
+offset_bottom = 130.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="BattleArea/EnemyInfo"]
+layout_mode = 2
+
+[node name="NameLabel" type="Label" parent="BattleArea/EnemyInfo/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0, 0, 1)
+text = "Enemy Name Lv. 50"
+
+[node name="HPBar" type="ProgressBar" parent="BattleArea/EnemyInfo/VBoxContainer"]
+layout_mode = 2
+value = 100.0
+show_percentage = false
+
+[node name="PlayerSprite" type="TextureRect" parent="BattleArea"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 80.0
+offset_top = -300.0
+offset_right = 336.0
+offset_bottom = -44.0
+grow_vertical = 0
+expand_mode = 1
+stretch_mode = 5
+
+[node name="PlayerInfo" type="PanelContainer" parent="BattleArea"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -380.0
+offset_top = -140.0
+offset_right = -80.0
+offset_bottom = -60.0
+grow_horizontal = 0
+grow_vertical = 0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="BattleArea/PlayerInfo"]
+layout_mode = 2
+
+[node name="NameLabel" type="Label" parent="BattleArea/PlayerInfo/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0, 0, 1)
+text = "Player Name Lv. 50"
+
+[node name="HPBar" type="ProgressBar" parent="BattleArea/PlayerInfo/VBoxContainer"]
+layout_mode = 2
+value = 100.0
+show_percentage = false
+
+[node name="HPLabel" type="Label" parent="BattleArea/PlayerInfo/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 0, 0, 1)
+text = "100 / 100"
+horizontal_alignment = 2
+
+[node name="BottomUI" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -200.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_constants/separation = 0
+
+[node name="LogPanel" type="PanelContainer" parent="BottomUI"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 2.0
+
+[node name="MarginContainer" type="MarginContainer" parent="BottomUI/LogPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 20
+
+[node name="CombatLog" type="RichTextLabel" parent="BottomUI/LogPanel/MarginContainer"]
+layout_mode = 2
+bbcode_enabled = true
+scroll_following = true
+
+[node name="ActionPanel" type="PanelContainer" parent="BottomUI"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="MarginContainer" type="MarginContainer" parent="BottomUI/ActionPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="Menus" type="Control" parent="BottomUI/ActionPanel/MarginContainer"]
+layout_mode = 2
+
+[node name="MainActionMenu" type="GridContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+columns = 2
+
+[node name="FightBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MainActionMenu"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+text = "FIGHT"
+
+[node name="BagBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MainActionMenu"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+disabled = true
+text = "BAG"
+
+[node name="PokemonBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MainActionMenu"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+disabled = true
+text = "POKéMON"
+
+[node name="RunBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MainActionMenu"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+text = "RUN"
+
+[node name="MovesMenu" type="VBoxContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="MovesGrid" type="GridContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus/MovesMenu"]
+layout_mode = 2
+size_flags_vertical = 3
+columns = 2
+
+[node name="Move1Btn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MovesMenu/MovesGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+text = "-"
+
+[node name="Move2Btn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MovesMenu/MovesGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+text = "-"
+
+[node name="Move3Btn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MovesMenu/MovesGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+text = "-"
+
+[node name="Move4Btn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MovesMenu/MovesGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+text = "-"
+
+[node name="CancelMovesBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MovesMenu"]
+layout_mode = 2
+text = "Cancel"
+
+[node name="MoveDetailMenu" type="VBoxContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="MoveStatsLabel" type="RichTextLabel" parent="BottomUI/ActionPanel/MarginContainer/Menus/MoveDetailMenu"]
+layout_mode = 2
+size_flags_vertical = 3
+bbcode_enabled = true
+text = "Type: Normal
+Power: 40 | Acc: 100
+Does damage."
+
+[node name="HBoxContainer" type="HBoxContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus/MoveDetailMenu"]
+layout_mode = 2
+
+[node name="CancelDetailBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MoveDetailMenu/HBoxContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Back"
+
+[node name="ActivateMoveBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/MoveDetailMenu/HBoxContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Activate"
+
+[node name="EndBattleBtn" type="Button" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -100.0
+offset_top = -25.0
+offset_right = 100.0
+offset_bottom = 25.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "Return to Menu"

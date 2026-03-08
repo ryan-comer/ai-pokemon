@@ -31,7 +31,16 @@ layout_mode = 2
 text = "World Pokedex"
 horizontal_alignment = 1
 
+[node name="ViewToggleButton" type="Button" parent="HBoxContainer/ListPanel/VBoxContainer"]
+layout_mode = 2
+text = "Switch to Moves"
+
 [node name="PokemonList" type="ItemList" parent="HBoxContainer/ListPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="MovesList" type="ItemList" parent="HBoxContainer/ListPanel/VBoxContainer"]
+visible = false
 layout_mode = 2
 size_flags_vertical = 3
 
@@ -59,6 +68,7 @@ stretch_mode = 5
 [node name="StatsLabel" type="RichTextLabel" parent="HBoxContainer/DetailPanel/VBoxContainer/HBoxContainer"]
 layout_mode = 2
 size_flags_horizontal = 3
+bbcode_enabled = true
 text = "Select a Pokemon to view details."
 
 [node name="HSeparator" type="HSeparator" parent="HBoxContainer/DetailPanel/VBoxContainer"]
@@ -67,4 +77,5 @@ layout_mode = 2
 [node name="DescLabel" type="RichTextLabel" parent="HBoxContainer/DetailPanel/VBoxContainer"]
 custom_minimum_size = Vector2(0, 150)
 layout_mode = 2
+bbcode_enabled = true
 text = ""

@@ -5,13 +5,21 @@ extends Resource
 @export var tile_dictionary: Dictionary = {} # e.g. "0": {"name": "grass", "image_prompt": "..."}
 @export var grid: Array = [] # 2D array of ints
 @export var npc_placements: Array = [] # Array of dicts: {"id": "...", "x": 0, "y": 0}
+@export var transitions: Array = [] # Array of dicts: {"x": 0, "y": 0, "target_zone_id": "..."}
 
 @export var atlas_texture: ImageTexture
+@export var buildings: Array[BuildingData] = []
 
 func to_dict() -> Dictionary:
+	var b_dicts = []
+	for b in buildings:
+		b_dicts.append(b.to_dict())
+		
 	return {
 		"zone_id": zone_id,
 		"tile_dictionary": tile_dictionary,
 		"grid": grid,
-		"npc_placements": npc_placements
+		"npc_placements": npc_placements,
+		"transitions": transitions,
+		"buildings": b_dicts
 	}

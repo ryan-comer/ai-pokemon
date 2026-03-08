@@ -1,0 +1,128 @@
+[gd_scene format=3 uid="uid://party_selector"]
+
+[ext_resource type="Script" path="res://ui/party_selector.gd" id="1_script"]
+
+[node name="PartySelector" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_script")
+
+[node name="ColorRect" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.12, 0.12, 0.15, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 30
+theme_override_constants/margin_top = 30
+theme_override_constants/margin_right = 30
+theme_override_constants/margin_bottom = 30
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Select Battle Parties"
+horizontal_alignment = 1
+
+[node name="HBoxContainer" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 20
+
+[node name="PokedexPanel" type="PanelContainer" parent="MarginContainer/VBoxContainer/HBoxContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.5
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer/VBoxContainer/HBoxContainer/PokedexPanel"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="MarginContainer/VBoxContainer/HBoxContainer/PokedexPanel/VBoxContainer"]
+layout_mode = 2
+text = "Available Pokemon"
+horizontal_alignment = 1
+
+[node name="PokedexList" type="ItemList" parent="MarginContainer/VBoxContainer/HBoxContainer/PokedexPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+fixed_icon_size = Vector2(64, 64)
+
+[node name="Buttons" type="HBoxContainer" parent="MarginContainer/VBoxContainer/HBoxContainer/PokedexPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="AddToPlayerBtn" type="Button" parent="MarginContainer/VBoxContainer/HBoxContainer/PokedexPanel/VBoxContainer/Buttons"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Add to Player ->"
+
+[node name="AddToEnemyBtn" type="Button" parent="MarginContainer/VBoxContainer/HBoxContainer/PokedexPanel/VBoxContainer/Buttons"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Add to Enemy ->"
+
+[node name="PartiesPanel" type="PanelContainer" parent="MarginContainer/VBoxContainer/HBoxContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="PlayerLabel" type="Label" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel/VBoxContainer"]
+layout_mode = 2
+text = "Player Party (Max 6)"
+horizontal_alignment = 1
+
+[node name="PlayerList" type="ItemList" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+fixed_icon_size = Vector2(48, 48)
+
+[node name="ClearPlayerBtn" type="Button" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel/VBoxContainer"]
+layout_mode = 2
+text = "Clear Player Party"
+
+[node name="EnemyLabel" type="Label" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel/VBoxContainer"]
+layout_mode = 2
+text = "Enemy Party (Max 6)"
+horizontal_alignment = 1
+
+[node name="EnemyList" type="ItemList" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+fixed_icon_size = Vector2(48, 48)
+
+[node name="ClearEnemyBtn" type="Button" parent="MarginContainer/VBoxContainer/HBoxContainer/PartiesPanel/VBoxContainer"]
+layout_mode = 2
+text = "Clear Enemy Party"
+
+[node name="ActionButtons" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+layout_mode = 2
+alignment = 1
+
+[node name="BackBtn" type="Button" parent="MarginContainer/VBoxContainer/ActionButtons"]
+custom_minimum_size = Vector2(200, 50)
+layout_mode = 2
+text = "Back to Menu"
+
+[node name="StartBattleBtn" type="Button" parent="MarginContainer/VBoxContainer/ActionButtons"]
+custom_minimum_size = Vector2(200, 50)
+layout_mode = 2
+text = "Start Battle!"

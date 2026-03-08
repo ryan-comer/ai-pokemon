@@ -89,6 +89,12 @@ size_flags_horizontal = 3
 disabled = true
 text = "View Pokedex"
 
+[node name="TestCombatButton" type="Button" parent="VBoxContainer/HBoxContainer2"]
+layout_mode = 2
+size_flags_horizontal = 3
+disabled = true
+text = "Test Combat"
+
 [node name="DeleteWorldButton" type="Button" parent="VBoxContainer/HBoxContainer2"]
 layout_mode = 2
 size_flags_horizontal = 3

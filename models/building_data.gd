@@ -1,0 +1,26 @@
+class_name BuildingData
+extends Resource
+
+@export var id: String = ""
+@export var name: String = ""
+@export var width_tiles: int = 3
+@export var height_tiles: int = 3
+@export var grid_x: int = 0
+@export var grid_y: int = 0
+@export var entrance_dir: String = "bottom"
+@export var image_prompt: String = ""
+@export var interior_zone_id: String = ""
+@export var image_texture: ImageTexture
+
+func to_dict() -> Dictionary:
+	return {
+		"id": id,
+		"name": name,
+		"width_tiles": width_tiles,
+		"height_tiles": height_tiles,
+		"grid_x": grid_x,
+		"grid_y": grid_y,
+		"entrance_dir": entrance_dir,
+		"image_prompt": image_prompt,
+		"interior_zone_id": interior_zone_id
+	}

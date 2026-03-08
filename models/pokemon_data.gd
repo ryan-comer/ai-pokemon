@@ -14,8 +14,7 @@ extends Resource
 @export var special_defense: int = 50
 @export var speed: int = 50
 
-@export var abilities: Array[String] = []
-@export var moves: Array[String] = []
+@export var movepool: Array = [] # Array of Dicts: {"level": int, "move_id": "..."}
 
 @export var evolution_requirements: String = ""
 @export var evolves_to: String = ""
@@ -38,8 +37,7 @@ func to_dict() -> Dictionary:
 		"special_attack": special_attack,
 		"special_defense": special_defense,
 		"speed": speed,
-		"abilities": abilities,
-		"moves": moves,
+		"movepool": movepool,
 		"evolution_requirements": evolution_requirements,
 		"evolves_to": evolves_to,
 		"found_in_zones": found_in_zones,

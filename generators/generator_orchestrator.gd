@@ -16,7 +16,7 @@ var current_world_data: GameWorldData
 var _pending_pokedex_images: Array[PokemonData] = []
 var _total_pokedex_images: int = 0
 
-enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_POKEDEX }
+enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_MOVES, WORLD_POKEDEX }
 var current_stage: GenerationStage = GenerationStage.NONE
 
 signal generation_stage_changed(stage: GenerationStage)
@@ -159,12 +159,49 @@ Dungeons (Zone 2) are for puzzles, high-tier loot, and story climaxes."""
 	
 	var full_prompt = system_prompt + "\n\n" + context
 	
-	generation_progress.emit("Stage 2/3: Requesting World Zones...")
+	generation_progress.emit("Stage 2/4: Requesting World Zones...")
 	llm_client.generate_json(full_prompt, schema)
 
-# --- Stage 3: Pokedex ---
-func _start_stage_3_pokedex():
-	print("\n>>> Stage 3: Pokedex\n")
+# --- Stage 3: Moves ---
+func _start_stage_3_moves():
+	print("\n>>> Stage 3: Moves\n")
+	
+	current_stage = GenerationStage.WORLD_MOVES
+	generation_stage_changed.emit(current_stage)
+	
+	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"moves": {
+				"type": "ARRAY",
+				"description": "A comprehensive master list of 40 to 50 unique, balanced, thematic moves for Pokemon in this world. In retro games, Physical or Special category depends purely on the Type.",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"id": {"type": "STRING", "description": "e.g. 'scratch', 'cyber_beam'"},
+						"name": {"type": "STRING"},
+						"type": {"type": "STRING", "description": "The elemental type of the move e.g. 'Normal', 'Electric'"},
+						"power": {"type": "INTEGER", "description": "Base power from 0 to 150. 0 for status moves."},
+						"accuracy": {"type": "INTEGER", "description": "1 to 100 accuracy."},
+						"description": {"type": "STRING", "description": "In-game mechanical description of the move."}
+					},
+					"required": ["id", "name", "type", "power", "accuracy", "description"]
+				}
+			}
+		},
+		"required": ["moves"]
+	}
+	
+	var system_prompt = "You are an expert Pokemon game designer. Based on the theme and plot, invent a large master list of retro-style Pokemon moves. Include classics and new themed ones."
+	var full_prompt = system_prompt + "\n\n" + context
+	
+	generation_progress.emit("Stage 3/4: Requesting Moves Data...")
+	llm_client.generate_json(full_prompt, schema)
+
+# --- Stage 4: Pokedex ---
+func _start_stage_4_pokedex():
+	print("\n>>> Stage 4: Pokedex\n")
 	
 	current_stage = GenerationStage.WORLD_POKEDEX
 	generation_stage_changed.emit(current_stage)
@@ -174,6 +211,10 @@ func _start_stage_3_pokedex():
 	for z in current_world_data.zones:
 		var type_str = ["Town", "Route", "Dungeon"][z.zone_type]
 		context += "- %s (%s, Type: %s): %s\n" % [z.name, z.id, type_str, z.description]
+		
+	context += "Available Moves:\n"
+	for a in current_world_data.moves:
+		context += "- %s (%s): Type: %s, Pow: %s, Acc: %s - %s\n" % [a.get("name", ""), a.get("id", ""), a.get("type", ""), str(a.get("power", "")), str(a.get("accuracy", "")), a.get("description", "")]
 		
 	var numPokemon = 21;
 	
@@ -201,6 +242,18 @@ func _start_stage_3_pokedex():
 						"speed": {"type": "INTEGER"},
 						"evolves_to": {"type": "STRING", "description": "ID of the pokemon this evolves into, or empty if it doesn't."},
 						"evolution_requirements": {"type": "STRING", "description": "e.g. Level 16, Fire Stone, etc."},
+						"movepool": {
+							"type": "ARRAY",
+							"description": "The specific Level-Up Movepool for this Pokemon. Select 5 to 10 logical move IDs from the 'Available Moves' list, spread out across levels 1 to 50. Must always include 1 or 2 moves at Level 1.",
+							"items": {
+								"type": "OBJECT",
+								"properties": {
+									"level": {"type": "INTEGER"},
+									"move_id": {"type": "STRING"}
+								},
+								"required": ["level", "move_id"]
+							}
+						},
 						"found_in_zones": {
 							"type": "ARRAY",
 							"description": "Array of Zone IDs where this Pokemon can be encountered in the wild. Can be empty for Starters/Legendaries.",
@@ -208,7 +261,7 @@ func _start_stage_3_pokedex():
 						},
 						"imagePrompt": {"type": "STRING", "description": "A highly detailed, visually descriptive prompt for an image AI generator (like Flux) to create this Pokemon's sprite/artwork."}
 					},
-					"required": ["id", "name", "types", "description", "hp", "attack", "defense", "special_attack", "special_defense", "speed", "found_in_zones", "imagePrompt"]
+					"required": ["id", "name", "types", "description", "hp", "attack", "defense", "special_attack", "special_defense", "speed", "movepool", "found_in_zones", "imagePrompt"]
 				}
 			}
 		},
@@ -221,11 +274,11 @@ Distribution of evolutions across the {numPokemon} Pokemon:
 - Most Pokemon should be part of a 3-stage evolution line (Base -> Stage 1 -> Stage 2).
 - Some Pokemon should be part of a 2-stage evolution line.
 - A few Pokemon should have no evolutions (1 form only).
-Ensure that each Pokemon specifies the ID(s) of the zones they can be found in (found_in_zones array) based on the context."""
+Ensure that each Pokemon defines its own Level-Up Movepool by carefully selecting logical moves corresponding to its type from the exact Available Moves list provided in the context."""
 	
 	var full_prompt = system_prompt + "\n\n" + context
 	
-	generation_progress.emit("Stage 3/3: Requesting Pokedex Data...")
+	generation_progress.emit("Stage 4/4: Requesting Pokedex Data...")
 	llm_client.generate_json(full_prompt, schema)
 
 func _on_llm_completed(data: Dictionary):
@@ -237,8 +290,10 @@ func _on_llm_completed(data: Dictionary):
 				_process_stage_1(data)
 			GenerationStage.WORLD_ZONES:
 				_process_stage_2(data)
-			GenerationStage.WORLD_POKEDEX:
+			GenerationStage.WORLD_MOVES:
 				_process_stage_3(data)
+			GenerationStage.WORLD_POKEDEX:
+				_process_stage_4(data)
 
 func _process_pokemon_data(data: Dictionary):
 	generation_progress.emit("Received LLM data. Populating Pokemon...")
@@ -291,10 +346,15 @@ func _process_stage_2(data: Dictionary):
 		z.connected_regions = dict_get_string_array(zone_dict, "connected_regions")
 		current_world_data.zones.append(z)
 		
-	_start_stage_3_pokedex()
+	_start_stage_3_moves()
 
 func _process_stage_3(data: Dictionary):
-	generation_progress.emit("Parsing Stage 3 Pokedex...")
+	generation_progress.emit("Parsing Stage 3 Moves...")
+	current_world_data.moves = data.get("moves", [])
+	_start_stage_4_pokedex()
+
+func _process_stage_4(data: Dictionary):
+	generation_progress.emit("Parsing Stage 4 Pokedex...")
 	var pokedex_data = data.get("pokedex", [])
 	for pd in pokedex_data:
 		var p = PokemonData.new()
@@ -310,6 +370,7 @@ func _process_stage_3(data: Dictionary):
 		p.speed = pd.get("speed", 50)
 		p.evolves_to = pd.get("evolves_to", "")
 		p.evolution_requirements = pd.get("evolution_requirements", "")
+		p.movepool = pd.get("movepool", [])
 		p.found_in_zones = dict_get_string_array(pd, "found_in_zones")
 		p.image_prompt = pd.get("imagePrompt", "")
 		current_world_data.pokedex.append(p)

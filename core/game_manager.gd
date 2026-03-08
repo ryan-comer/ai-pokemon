@@ -10,6 +10,9 @@ var current_region: RegionData
 var player_party: Array[PokemonData] = []
 var seen_pokemon: Dictionary = {} # ID -> PokemonData
 
+var player_combat_party: Array[PokemonData] = []
+var enemy_combat_party: Array[PokemonData] = []
+
 func _ready():
 	print("GameManager initialized.")
 	

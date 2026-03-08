@@ -36,18 +36,18 @@ func _ready():
 	_poll_timer.timeout.connect(_on_poll_timeout)
 	add_child(_poll_timer)
 
-func generate_image(prompt: String) -> void:
+func generate_image(prompt: String, width: int = 1024, height: int = 1024) -> void:
 	match current_provider:
 		Provider.FLUX:
 			_generate_flux(prompt)
 		Provider.LOCAL:
-			_generate_local(prompt)
+			_generate_local(prompt, width, height)
 
 func _generate_flux(prompt: String) -> void:
 	# Keep existing logic just in case
 	pass
 
-func _generate_local(prompt: String) -> void:
+func _generate_local(prompt: String, width: int = 1024, height: int = 1024) -> void:
 	var actual_prompt = "2D pokedex art of " + prompt + " in the style of pokemon, solid white background, high contrast outline"
 	
 	var prefix = "pokemon_" + str(randi() % 1000000)
@@ -64,8 +64,8 @@ func _generate_local(prompt: String) -> void:
 		"26": { "inputs": { "guidance": 4.0, "conditioning": ["6", 0] }, "class_type": "FluxGuidance", "_meta": { "title": "FluxGuidance" } },
 		"29": { "inputs": { "image": ["8", 0] }, "class_type": "Image Remove Background (rembg)", "_meta": { "title": "Remove Background" } },
 		"38": { "inputs": { "clip_name": "mistral_3_small_flux2_fp8.safetensors", "type": "flux2", "device": "default" }, "class_type": "CLIPLoader", "_meta": { "title": "Load CLIP" } },
-		"47": { "inputs": { "width": 1024, "height": 1024, "batch_size": 1 }, "class_type": "EmptyFlux2LatentImage", "_meta": { "title": "Empty Flux 2 Latent" } },
-		"48": { "inputs": { "steps": 20, "width": 1024, "height": 1024 }, "class_type": "Flux2Scheduler", "_meta": { "title": "Flux2Scheduler" } }
+		"47": { "inputs": { "width": width, "height": height, "batch_size": 1 }, "class_type": "EmptyFlux2LatentImage", "_meta": { "title": "Empty Flux 2 Latent" } },
+		"48": { "inputs": { "steps": 20, "width": width, "height": height }, "class_type": "Flux2Scheduler", "_meta": { "title": "Flux2Scheduler" } }
 	}
 	
 	var payload = {

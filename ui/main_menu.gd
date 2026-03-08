@@ -6,6 +6,7 @@ extends Control
 @onready var world_list = $VBoxContainer/WorldList
 @onready var start_world_button = $VBoxContainer/HBoxContainer2/StartWorldButton
 @onready var pokedex_button = $VBoxContainer/HBoxContainer2/ViewPokedexButton
+@onready var test_combat_button = $VBoxContainer/HBoxContainer2/TestCombatButton
 @onready var delete_world_button = $VBoxContainer/HBoxContainer2/DeleteWorldButton
 @onready var settings_button = $VBoxContainer/SettingsButton
 
@@ -16,6 +17,7 @@ func _ready():
 	generate_world_button.pressed.connect(_on_generate_world_pressed)
 	start_world_button.pressed.connect(_on_start_world_pressed)
 	pokedex_button.pressed.connect(_on_pokedex_pressed)
+	test_combat_button.pressed.connect(_on_test_combat_pressed)
 	delete_world_button.pressed.connect(_on_delete_world_pressed)
 	settings_button.pressed.connect(_on_settings_pressed)
 	world_list.item_selected.connect(_on_world_selected)
@@ -59,6 +61,7 @@ func _on_world_selected(index: int):
 	selected_world = worlds[index]
 	start_world_button.disabled = false
 	pokedex_button.disabled = false
+	test_combat_button.disabled = false
 	delete_world_button.disabled = false
 
 func _on_delete_world_pressed():
@@ -67,6 +70,7 @@ func _on_delete_world_pressed():
 		selected_world = null
 		start_world_button.disabled = true
 		pokedex_button.disabled = true
+		test_combat_button.disabled = true
 		delete_world_button.disabled = true
 		_load_existing_worlds()
 
@@ -80,6 +84,11 @@ func _on_pokedex_pressed():
 	if selected_world:
 		GameManager.current_world = selected_world
 		get_tree().change_scene_to_file("res://ui/pokedex_viewer.tscn")
+
+func _on_test_combat_pressed():
+	if selected_world:
+		GameManager.current_world = selected_world
+		get_tree().change_scene_to_file("res://ui/party_selector.tscn")
 
 func _on_settings_pressed():
 	get_tree().change_scene_to_file("res://ui/settings_menu.tscn")

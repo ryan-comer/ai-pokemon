@@ -141,6 +141,8 @@ func load_game_world(id: String) -> GameWorldData:
 			chars_list.append(c)
 		world.major_characters = chars_list
 		
+		world.moves = data.get("moves", [])
+		
 		var pokedex_list: Array[PokemonData] = []
 		for pd in data.get("pokedex", []):
 			var p = PokemonData.new()
@@ -161,6 +163,9 @@ func load_game_world(id: String) -> GameWorldData:
 			p.speed = pd.get("speed", 50)
 			p.evolves_to = pd.get("evolves_to", "")
 			p.evolution_requirements = pd.get("evolution_requirements", "")
+			
+			p.movepool = pd.get("movepool", [])
+			
 			p.image_prompt = pd.get("image_prompt", "")
 			
 			var zones: Array[String] = []
@@ -275,25 +280,33 @@ func delete_player_data(save_id: String) -> void:
 		dir.remove(save_id + ".json")
 		print("Deleted save: ", save_id)
 
-func save_zone_data(zone: ZoneGenerationData) -> void:
+func save_zone_data(zone: ZoneGenerationData, world_id: String) -> void:
 	var dict = zone.to_dict()
 	
+	for i in range(zone.buildings.size()):
+		var b = zone.buildings[i]
+		if b.image_texture:
+			var img_path = IMAGE_DIR + "world_" + world_id + "_zone_" + zone.zone_id + "_building_" + b.id + ".png"
+			var err = b.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["buildings"][i]["image_path"] = img_path
+				
 	if zone.atlas_texture:
-		var img_path = ATLAS_DIR + zone.zone_id + "_atlas.png"
+		var img_path = ATLAS_DIR + "world_" + world_id + "_zone_" + zone.zone_id + "_atlas.png"
 		var err = zone.atlas_texture.get_image().save_png(img_path)
 		if err == OK:
 			dict["atlas_path"] = img_path
 		else:
 			print("Error saving atlas to ", img_path)
 			
-	var file_path = ZONES_DIR + zone.zone_id + ".json"
+	var file_path = ZONES_DIR + "world_" + world_id + "_zone_" + zone.zone_id + ".json"
 	var file = FileAccess.open(file_path, FileAccess.WRITE)
 	if file:
 		file.store_string(JSON.stringify(dict, "\t"))
 		file.close()
 
-func load_zone_data(zone_id: String) -> ZoneGenerationData:
-	var file_path = ZONES_DIR + zone_id + ".json"
+func load_zone_data(zone_id: String, world_id: String) -> ZoneGenerationData:
+	var file_path = ZONES_DIR + "world_" + world_id + "_zone_" + zone_id + ".json"
 	if not FileAccess.file_exists(file_path):
 		return null
 		
@@ -309,6 +322,29 @@ func load_zone_data(zone_id: String) -> ZoneGenerationData:
 		z.tile_dictionary = data.get("tile_dictionary", {})
 		z.grid = data.get("grid", [])
 		z.npc_placements = data.get("npc_placements", [])
+		z.transitions = data.get("transitions", [])
+		
+		var b_list: Array[BuildingData] = []
+		for bd in data.get("buildings", []):
+			var b = BuildingData.new()
+			b.id = bd.get("id", "")
+			b.name = bd.get("name", "")
+			b.width_tiles = bd.get("width_tiles", 3)
+			b.height_tiles = bd.get("height_tiles", 3)
+			b.grid_x = bd.get("grid_x", 0)
+			b.grid_y = bd.get("grid_y", 0)
+			b.entrance_dir = bd.get("entrance_dir", "bottom")
+			b.image_prompt = bd.get("image_prompt", "")
+			b.interior_zone_id = bd.get("interior_zone_id", "")
+			
+			if bd.has("image_path"):
+				var img_path = bd["image_path"]
+				if FileAccess.file_exists(img_path):
+					var img = Image.new()
+					if img.load(img_path) == OK:
+						b.image_texture = ImageTexture.create_from_image(img)
+			b_list.append(b)
+		z.buildings = b_list
 		
 		if data.has("atlas_path"):
 			var img_path = data["atlas_path"]

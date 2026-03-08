@@ -10,6 +10,7 @@ extends Resource
 # Keep track of what has been generated for this world
 @export var zones: Array[RegionData] = [] # Node graph of zones
 @export var major_characters: Array[CharacterData] = []
+@export var moves: Array = [] # Array of Dicts: {"id": "...", "name": "...", "type": "...", "category": "...", "description": "..."}
 @export var pokedex: Array[PokemonData] = []
 
 func to_dict() -> Dictionary:
@@ -33,5 +34,6 @@ func to_dict() -> Dictionary:
 		"plot_summary": plot_summary,
 		"zones": zones_dict,
 		"major_characters": chars_dict,
+		"moves": moves,
 		"pokedex": pokedex_dict
 	}
