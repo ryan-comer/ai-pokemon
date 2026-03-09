@@ -125,19 +125,56 @@ func load_game_world(id: String) -> GameWorldData:
 		world.name = data.get("name", "")
 		world.theme_prompt = data.get("theme_prompt", "")
 		world.description = data.get("description", "")
+		world.plot_summary = data.get("plot_summary", "")
+		world.core_conflict = data.get("core_conflict", "")
+		world.inciting_incident = data.get("inciting_incident", "")
+		
+		var rising: Array[String] = []
+		for ra in data.get("rising_action", []): rising.append(str(ra))
+		world.rising_action = rising
+		
+		world.climax = data.get("climax", "")
+		world.resolution = data.get("resolution", "")
 		
 		var zones_list: Array[RegionData] = []
 		for zd in data.get("zones", []):
 			var z = RegionData.new()
-			# Populate region data (omitted full mapping for brevity, but you get the idea)
+			z.id = zd.get("id", "")
 			z.name = zd.get("name", "")
+			z.description = zd.get("description", "")
+			z.narrative_purpose = zd.get("narrative_purpose", "")
+			
+			var lmarks: Array[String] = []
+			for l in zd.get("landmarks", []): lmarks.append(str(l))
+			z.landmarks = lmarks
+			
+			z.gate_obstacle = zd.get("gate_obstacle", "")
+			z.zone_type = zd.get("zone_type", 1)
+			
+			var cr: Array[String] = []
+			for c in zd.get("connected_regions", []): cr.append(str(c))
+			z.connected_regions = cr
+			
+			z.base_level = zd.get("base_level", 1)
+			z.max_level = zd.get("max_level", 100)
+			
+			var pe: Array[String] = []
+			for p in zd.get("possible_encounters", []): pe.append(str(p))
+			z.possible_encounters = pe
+			
 			zones_list.append(z)
 		world.zones = zones_list
 		
 		var chars_list: Array[CharacterData] = []
 		for cd in data.get("major_characters", []):
 			var c = CharacterData.new()
+			c.id = cd.get("id", "")
 			c.name = cd.get("name", "")
+			c.role = cd.get("role", "NPC")
+			c.motivation = cd.get("motivation", "")
+			c.flaw = cd.get("flaw", "")
+			c.dialog_tree = cd.get("dialog_tree", {})
+			c.location_id = cd.get("location_id", "")
 			chars_list.append(c)
 		world.major_characters = chars_list
 		
@@ -165,6 +202,10 @@ func load_game_world(id: String) -> GameWorldData:
 			p.evolution_requirements = pd.get("evolution_requirements", "")
 			
 			p.movepool = pd.get("movepool", [])
+			var machine_m: Array[String] = []
+			for m in pd.get("machine_moves", []):
+				machine_m.append(str(m))
+			p.machine_moves = machine_m
 			
 			p.image_prompt = pd.get("image_prompt", "")
 			
@@ -172,6 +213,8 @@ func load_game_world(id: String) -> GameWorldData:
 			for z in pd.get("found_in_zones", []):
 				zones.append(str(z))
 			p.found_in_zones = zones
+			
+			p.is_starter = pd.get("is_starter", false)
 			
 			if pd.has("image_path"):
 				var img_path = pd.get("image_path", "")
@@ -182,6 +225,15 @@ func load_game_world(id: String) -> GameWorldData:
 			
 			pokedex_list.append(p)
 		world.pokedex = pokedex_list
+		
+		# Backwards compatibility patch for legacy saves
+		for p in world.pokedex:
+			for zid in p.found_in_zones:
+				for z in world.zones:
+					if z.id == zid:
+						if not z.possible_encounters.has(p.id):
+							z.possible_encounters.append(p.id)
+						break
 		
 		return world
 	return null
@@ -237,6 +289,9 @@ func load_player_data(save_id: String) -> PlayerSaveData:
 		save_data.world_id = data.get("world_id", "")
 		save_data.player_name = data.get("player_name", "Red")
 		save_data.current_region_id = data.get("current_region_id", "")
+		save_data.previous_region_id = data.get("previous_region_id", "")
+		save_data.last_pos_x = float(data.get("last_pos_x", 0.0))
+		save_data.last_pos_y = float(data.get("last_pos_y", 0.0))
 		
 		var party_ids: Array[String] = []
 		for pid in data.get("party_pokemon_ids", []):

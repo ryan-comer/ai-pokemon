@@ -13,6 +13,17 @@ var sp_attack: int
 var sp_defense: int
 var speed: int
 
+var status_effect: String = ""
+var stat_stages: Dictionary = {
+	"attack": 0,
+	"defense": 0,
+	"sp_attack": 0,
+	"sp_defense": 0,
+	"speed": 0,
+	"accuracy": 0,
+	"evasion": 0
+}
+
 # Array of Dictionary moves (resolved from GameWorldData) limit 4
 var known_moves: Array = []
 
@@ -54,8 +65,49 @@ func assign_moves_from_world(world: GameWorldData):
 func take_damage(amount: int):
 	current_hp = max(0, current_hp - amount)
 	
+func heal(amount: int):
+	current_hp = min(max_hp, current_hp + amount)
+	
 func is_fainted() -> bool:
 	return current_hp <= 0
 
 func get_health_percent() -> float:
 	return float(current_hp) / float(max_hp)
+
+func get_effective_stat(stat_name: String) -> int:
+	var base_val = 0
+	match stat_name:
+		"attack": base_val = attack
+		"defense": base_val = defense
+		"sp_attack": base_val = sp_attack
+		"sp_defense": base_val = sp_defense
+		"speed": base_val = speed
+		
+	var stage = stat_stages[stat_name]
+	var multiplier = 1.0
+	if stage > 0:
+		multiplier = (2.0 + stage) / 2.0
+	elif stage < 0:
+		multiplier = 2.0 / (2.0 - float(stage))
+		
+	var val = floor(base_val * multiplier)
+	if status_effect == "burn" and stat_name == "attack":
+		val = floor(val / 2.0)
+	if status_effect == "paralysis" and stat_name == "speed":
+		val = floor(val / 2.0)
+	return int(max(1, val))
+
+func apply_status(new_status: String) -> bool:
+	if status_effect != "": return false
+	var valid_statuses = ["burn", "poison", "paralysis", "sleep", "freeze", "confusion", "flinch"]
+	if new_status in valid_statuses:
+		status_effect = new_status
+		return true
+	return false
+
+func modify_stat(stat: String, stages: int) -> int:
+	if stat_stages.has(stat):
+		var old = stat_stages[stat]
+		stat_stages[stat] = clamp(old + stages, -6, 6)
+		return stat_stages[stat] - old
+	return 0

@@ -1,8 +1,8 @@
 [gd_scene format=3 uid="uid://mainmenu1234"]
 
-[ext_resource type="Script" path="res://ui/main_menu.gd" id="1_script"]
+[ext_resource type="Script" uid="uid://lk7nn5232sgb" path="res://ui/main_menu.gd" id="1_script"]
 
-[node name="MainMenu" type="Control"]
+[node name="MainMenu" type="Control" unique_id=277749187]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -11,7 +11,7 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_script")
 
-[node name="VBoxContainer" type="VBoxContainer" parent="."]
+[node name="VBoxContainer" type="VBoxContainer" parent="." unique_id=2009167217]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
@@ -25,77 +25,83 @@ offset_bottom = 200.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Title" type="Label" parent="VBoxContainer"]
+[node name="Title" type="Label" parent="VBoxContainer" unique_id=1087047193]
 layout_mode = 2
 theme_override_font_sizes/font_size = 32
 text = "AI Pokemon Framework"
 horizontal_alignment = 1
 
-[node name="SettingsButton" type="Button" parent="VBoxContainer"]
+[node name="SettingsButton" type="Button" parent="VBoxContainer" unique_id=366167124]
 layout_mode = 2
 text = "Settings"
 
-[node name="HSeparator" type="HSeparator" parent="VBoxContainer"]
+[node name="HSeparator" type="HSeparator" parent="VBoxContainer" unique_id=1265223511]
 layout_mode = 2
 
-[node name="Label" type="Label" parent="VBoxContainer"]
+[node name="Label" type="Label" parent="VBoxContainer" unique_id=767734561]
 layout_mode = 2
 text = "Generate New Game World"
 horizontal_alignment = 1
 
-[node name="HBoxContainer" type="HBoxContainer" parent="VBoxContainer"]
+[node name="HBoxContainer" type="HBoxContainer" parent="VBoxContainer" unique_id=233852391]
 layout_mode = 2
 alignment = 1
 
-[node name="ThemePrompt" type="LineEdit" parent="VBoxContainer/HBoxContainer"]
+[node name="ThemePrompt" type="LineEdit" parent="VBoxContainer/HBoxContainer" unique_id=248075752]
 custom_minimum_size = Vector2(300, 0)
 layout_mode = 2
 placeholder_text = "e.g., A Cyberpunk City"
 
-[node name="GenerateWorldButton" type="Button" parent="VBoxContainer/HBoxContainer"]
+[node name="GenerateWorldButton" type="Button" parent="VBoxContainer/HBoxContainer" unique_id=1063654092]
 layout_mode = 2
 text = "Generate"
 
-[node name="StatusLabel" type="Label" parent="VBoxContainer"]
+[node name="StatusLabel" type="Label" parent="VBoxContainer" unique_id=1778521167]
 layout_mode = 2
 text = "Ready."
 horizontal_alignment = 1
 
-[node name="HSeparator2" type="HSeparator" parent="VBoxContainer"]
+[node name="HSeparator2" type="HSeparator" parent="VBoxContainer" unique_id=2065835258]
 layout_mode = 2
 
-[node name="Label2" type="Label" parent="VBoxContainer"]
+[node name="Label2" type="Label" parent="VBoxContainer" unique_id=564142566]
 layout_mode = 2
 text = "Existing Worlds:"
 horizontal_alignment = 1
 
-[node name="WorldList" type="ItemList" parent="VBoxContainer"]
+[node name="WorldList" type="ItemList" parent="VBoxContainer" unique_id=1855984296]
 custom_minimum_size = Vector2(0, 150)
 layout_mode = 2
 
-[node name="HBoxContainer2" type="HBoxContainer" parent="VBoxContainer"]
+[node name="HBoxContainer2" type="HBoxContainer" parent="VBoxContainer" unique_id=1905752519]
 layout_mode = 2
 alignment = 1
 
-[node name="StartWorldButton" type="Button" parent="VBoxContainer/HBoxContainer2"]
+[node name="StartWorldButton" type="Button" parent="VBoxContainer/HBoxContainer2" unique_id=278964316]
 layout_mode = 2
 size_flags_horizontal = 3
 disabled = true
 text = "Start Selected World"
 
-[node name="ViewPokedexButton" type="Button" parent="VBoxContainer/HBoxContainer2"]
+[node name="ViewPokedexButton" type="Button" parent="VBoxContainer/HBoxContainer2" unique_id=1166646032]
 layout_mode = 2
 size_flags_horizontal = 3
 disabled = true
 text = "View Pokedex"
 
-[node name="TestCombatButton" type="Button" parent="VBoxContainer/HBoxContainer2"]
+[node name="TestCombatButton" type="Button" parent="VBoxContainer/HBoxContainer2" unique_id=1409197505]
 layout_mode = 2
 size_flags_horizontal = 3
 disabled = true
 text = "Test Combat"
 
-[node name="DeleteWorldButton" type="Button" parent="VBoxContainer/HBoxContainer2"]
+[node name="DebugWorldButton" type="Button" parent="VBoxContainer/HBoxContainer2" unique_id=1117221775]
+layout_mode = 2
+size_flags_horizontal = 3
+disabled = true
+text = "Debug World"
+
+[node name="DeleteWorldButton" type="Button" parent="VBoxContainer/HBoxContainer2" unique_id=1770794674]
 layout_mode = 2
 size_flags_horizontal = 3
 disabled = true

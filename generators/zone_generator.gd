@@ -59,9 +59,10 @@ func generate_zone(region: RegionData):
 						"id": {"type": "STRING", "description": "The integer ID string found in the grid (e.g. '0', '1', '2'). 0 MUST be the walkable ground."},
 						"name": {"type": "STRING", "description": "e.g., grass_path, brick_wall, tree"},
 						"is_solid": {"type": "BOOLEAN", "description": "True if the player cannot walk on this"},
+						"is_encounter_tile": {"type": "BOOLEAN", "description": "True if stepping on this tile can trigger a wild Pokemon battle (e.g., tall grass, deep sand, water, or dark cave floors). Walkable paths in towns must be false."},
 						"image_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art tile. e.g. 'top-down 2D pixel art RPG tile of green grass'"}
 					},
-					"required": ["id", "name", "is_solid", "image_prompt"]
+					"required": ["id", "name", "is_solid", "is_encounter_tile", "image_prompt"]
 				}
 			},
 			"npc_placements": {
@@ -72,7 +73,7 @@ func generate_zone(region: RegionData):
 						"id": {"type": "STRING"},
 						"x": {"type": "INTEGER"},
 						"y": {"type": "INTEGER"},
-						"sprite_prompt": {"type": "STRING"}
+						"sprite_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art trainer sprite. There must be a clear distinction between the foreground character and the background, and the foreground character must have a black outline."}
 					},
 					"required": ["id", "x", "y", "sprite_prompt"]
 				}
@@ -90,7 +91,7 @@ func generate_zone(region: RegionData):
 						"grid_x": {"type": "INTEGER", "description": "Top-left X coordinate of the building's footprint on the grid"},
 						"grid_y": {"type": "INTEGER", "description": "Top-left Y coordinate of the building's footprint on the grid"},
 						"entrance_dir": {"type": "STRING", "description": "Which side is the door on? 'bottom', 'top', 'left', 'right'. Bottom is preferred."},
-						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade"}
+						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade."}
 					},
 					"required": ["id", "name", "width_tiles", "height_tiles", "grid_x", "grid_y", "entrance_dir", "image_prompt"]
 				}
@@ -195,7 +196,7 @@ func _process_next_building():
 			break
 			
 	if b_target:
-		var prompt = b_target.image_prompt
+		var prompt = b_target.image_prompt + " 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The building has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
 		progress_update.emit("Generating building facade: " + b_target.name)
 		
 		# Generate based on aspect ratio of the grid footprint. 1 tile = 512px to keep it huge but manageable.

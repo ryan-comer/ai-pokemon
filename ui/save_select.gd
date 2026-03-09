@@ -67,6 +67,9 @@ func _on_delete_pressed():
 
 func _on_start_pressed():
 	if selected_save:
+		if selected_save.current_region_id == "" and current_world and current_world.zones.size() > 0:
+			selected_save.current_region_id = current_world.zones[0].id
+			AssetManager.save_player_data(selected_save)
 		GameManager.current_save = selected_save
 		_go_to_game()
 
@@ -86,7 +89,10 @@ func _on_create_pressed():
 		_go_to_game()
 
 func _go_to_game():
-	get_tree().change_scene_to_file("res://world/zone_level.tscn")
+	if GameManager.current_save and GameManager.current_save.party_pokemon_ids.is_empty():
+		get_tree().change_scene_to_file("res://ui/starter_selection.tscn")
+	else:
+		get_tree().change_scene_to_file("res://world/zone_level.tscn")
 
 func _on_back_pressed():
 	GameManager.current_world = null

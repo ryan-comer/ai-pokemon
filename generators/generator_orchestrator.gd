@@ -87,27 +87,39 @@ func generate_game_world(prompt: String):
 		"type": "OBJECT",
 		"properties": {
 			"name": {"type": "STRING"},
-			"description": {"type": "STRING"},
+			"description": {"type": "STRING", "description": "The Hook: Establish the overarching theme and setting. Is it a classic tournament or a gritty survival scenario?"},
 			"plot_summary": {"type": "STRING", "description": "The overall narrative arc and plot of this game world."},
+			"core_conflict": {"type": "STRING", "description": "What is the fundamental problem in this world that only the player can solve?"},
+			"inciting_incident": {"type": "STRING", "description": "What forces the player to leave their starting location?"},
+			"rising_action": {
+				"type": "ARRAY",
+				"description": "2-3 specific events where the player uncovers the Villainous Faction's plot while progressing.",
+				"items": {"type": "STRING"}
+			},
+			"climax": {"type": "STRING", "description": "Where the final confrontation takes place, the stakes, and the legendary/boss monster involved."},
+			"resolution": {"type": "STRING", "description": "What does the world look like after the player succeeds?"},
 			"major_characters": {
 				"type": "ARRAY",
+				"description": "Create deep profiles for the main cast: Protagonist, Rival, Antagonist, and Key NPCs/Gym Leaders.",
 				"items": {
 					"type": "OBJECT",
 					"properties": {
 						"id": {"type": "STRING"},
 						"name": {"type": "STRING"},
 						"role": {"type": "STRING", "description": "e.g. Player, Rival, Gym Leader, Evil Team Boss"},
+						"motivation": {"type": "STRING", "description": "Their starting situation, drive, or twisted goal."},
+						"flaw": {"type": "STRING", "description": "Their fatal flaw or weakness."},
 						"description": {"type": "STRING"}
 					},
-					"required": ["id", "name", "role", "description"]
+					"required": ["id", "name", "role", "motivation", "flaw", "description"]
 				}
 			}
 		},
-		"required": ["name", "description", "plot_summary", "major_characters"]
+		"required": ["name", "description", "plot_summary", "core_conflict", "inciting_incident", "rising_action", "climax", "resolution", "major_characters"]
 	}
 	
-	var system_prompt = """You are an expert Pokemon game designer. Parse the user's requested theme and return a JSON structure defining the narrative foundation of a new overarching game world. 
-Be creative with the name, description, plot, and characters."""
+	var system_prompt = """You are a Lead Narrative Designer and World Builder for a retro 2D monster-taming game. Your task is to generate a comprehensive, interconnected story bible. The output must be highly detailed, tying narrative progression directly to gameplay zones.
+Parse the user's requested theme and return a complete 3-act narrative structure."""
 	
 	var full_prompt = system_prompt + "\n\nTheme: " + prompt
 	
@@ -131,12 +143,20 @@ func _start_stage_2_zones():
 		"properties": {
 			"zones": {
 				"type": "ARRAY",
+				"description": "Create 4-5 distinct biomes/zones that the player will traverse in order.",
 				"items": {
 					"type": "OBJECT",
 					"properties": {
 						"id": {"type": "STRING"},
 						"name": {"type": "STRING"},
-						"description": {"type": "STRING"},
+						"description": {"type": "STRING", "description": "Name & Aesthetic (e.g. The Rustland Wastes)."},
+						"narrative_purpose": {"type": "STRING", "description": "How does this zone advance the plot? What crucial information or item is gained here?"},
+						"landmarks": {
+							"type": "ARRAY",
+							"description": "Describe 2-3 key landmarks in this zone.",
+							"items": {"type": "STRING"}
+						},
+						"gate_obstacle": {"type": "STRING", "description": "What specifically prevents the player from moving to the next zone until the local beat is defeated?"},
 						"zone_type": {"type": "INTEGER", "description": "0 for TOWN, 1 for ROUTE, 2 for DUNGEON"},
 						"connected_regions": {
 							"type": "ARRAY",
@@ -144,7 +164,7 @@ func _start_stage_2_zones():
 							"items": {"type": "STRING"}
 						}
 					},
-					"required": ["id", "name", "description", "zone_type", "connected_regions"]
+					"required": ["id", "name", "description", "narrative_purpose", "landmarks", "gate_obstacle", "zone_type", "connected_regions"]
 				}
 			}
 		},
@@ -162,46 +182,9 @@ Dungeons (Zone 2) are for puzzles, high-tier loot, and story climaxes."""
 	generation_progress.emit("Stage 2/4: Requesting World Zones...")
 	llm_client.generate_json(full_prompt, schema)
 
-# --- Stage 3: Moves ---
+# --- Stage 3: Pokedex ---
 func _start_stage_3_moves():
-	print("\n>>> Stage 3: Moves\n")
-	
-	current_stage = GenerationStage.WORLD_MOVES
-	generation_stage_changed.emit(current_stage)
-	
-	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
-	var schema = {
-		"type": "OBJECT",
-		"properties": {
-			"moves": {
-				"type": "ARRAY",
-				"description": "A comprehensive master list of 40 to 50 unique, balanced, thematic moves for Pokemon in this world. In retro games, Physical or Special category depends purely on the Type.",
-				"items": {
-					"type": "OBJECT",
-					"properties": {
-						"id": {"type": "STRING", "description": "e.g. 'scratch', 'cyber_beam'"},
-						"name": {"type": "STRING"},
-						"type": {"type": "STRING", "description": "The elemental type of the move e.g. 'Normal', 'Electric'"},
-						"power": {"type": "INTEGER", "description": "Base power from 0 to 150. 0 for status moves."},
-						"accuracy": {"type": "INTEGER", "description": "1 to 100 accuracy."},
-						"description": {"type": "STRING", "description": "In-game mechanical description of the move."}
-					},
-					"required": ["id", "name", "type", "power", "accuracy", "description"]
-				}
-			}
-		},
-		"required": ["moves"]
-	}
-	
-	var system_prompt = "You are an expert Pokemon game designer. Based on the theme and plot, invent a large master list of retro-style Pokemon moves. Include classics and new themed ones."
-	var full_prompt = system_prompt + "\n\n" + context
-	
-	generation_progress.emit("Stage 3/4: Requesting Moves Data...")
-	llm_client.generate_json(full_prompt, schema)
-
-# --- Stage 4: Pokedex ---
-func _start_stage_4_pokedex():
-	print("\n>>> Stage 4: Pokedex\n")
+	print("\n>>> Stage 3: Pokedex\n")
 	
 	current_stage = GenerationStage.WORLD_POKEDEX
 	generation_stage_changed.emit(current_stage)
@@ -211,10 +194,6 @@ func _start_stage_4_pokedex():
 	for z in current_world_data.zones:
 		var type_str = ["Town", "Route", "Dungeon"][z.zone_type]
 		context += "- %s (%s, Type: %s): %s\n" % [z.name, z.id, type_str, z.description]
-		
-	context += "Available Moves:\n"
-	for a in current_world_data.moves:
-		context += "- %s (%s): Type: %s, Pow: %s, Acc: %s - %s\n" % [a.get("name", ""), a.get("id", ""), a.get("type", ""), str(a.get("power", "")), str(a.get("accuracy", "")), a.get("description", "")]
 		
 	var numPokemon = 21;
 	
@@ -242,26 +221,15 @@ func _start_stage_4_pokedex():
 						"speed": {"type": "INTEGER"},
 						"evolves_to": {"type": "STRING", "description": "ID of the pokemon this evolves into, or empty if it doesn't."},
 						"evolution_requirements": {"type": "STRING", "description": "e.g. Level 16, Fire Stone, etc."},
-						"movepool": {
-							"type": "ARRAY",
-							"description": "The specific Level-Up Movepool for this Pokemon. Select 5 to 10 logical move IDs from the 'Available Moves' list, spread out across levels 1 to 50. Must always include 1 or 2 moves at Level 1.",
-							"items": {
-								"type": "OBJECT",
-								"properties": {
-									"level": {"type": "INTEGER"},
-									"move_id": {"type": "STRING"}
-								},
-								"required": ["level", "move_id"]
-							}
-						},
 						"found_in_zones": {
 							"type": "ARRAY",
 							"description": "Array of Zone IDs where this Pokemon can be encountered in the wild. Can be empty for Starters/Legendaries.",
 							"items": {"type": "STRING"}
 						},
-						"imagePrompt": {"type": "STRING", "description": "A highly detailed, visually descriptive prompt for an image AI generator (like Flux) to create this Pokemon's sprite/artwork."}
+						"is_starter": {"type": "BOOLEAN", "description": "Set to true ONLY for the 3 starting Pokemon. Exactly 3 Pokemon in the entire array must have this set to true."},
+						"imagePrompt": {"type": "STRING", "description": "A highly detailed, visually descriptive prompt for an image AI generator to create this Pokemon's sprite."}
 					},
-					"required": ["id", "name", "types", "description", "hp", "attack", "defense", "special_attack", "special_defense", "speed", "movepool", "found_in_zones", "imagePrompt"]
+					"required": ["id", "name", "types", "description", "hp", "attack", "defense", "special_attack", "special_defense", "speed", "found_in_zones", "is_starter", "imagePrompt"]
 				}
 			}
 		},
@@ -270,15 +238,151 @@ func _start_stage_4_pokedex():
 	
 	var system_prompt = """You are an expert Pokemon game designer. Based on the provided theme, plot, and zones, generate a JSON structure defining the complete Pokedex of this world.
 There MUST be exactly {numPokemon} Pokemon total.
-Distribution of evolutions across the {numPokemon} Pokemon:
-- Most Pokemon should be part of a 3-stage evolution line (Base -> Stage 1 -> Stage 2).
-- Some Pokemon should be part of a 2-stage evolution line.
-- A few Pokemon should have no evolutions (1 form only).
-Ensure that each Pokemon defines its own Level-Up Movepool by carefully selecting logical moves corresponding to its type from the exact Available Moves list provided in the context."""
+IMPORTANT RULES FOR GENERATING THE POKEDEX ARRAY:
+1. Exactly 3 Pokemon in the entire array must have "is_starter" set to true. These 3 MUST be the unevolved Base stages of the 3 Starter lines.
+2. Most Pokemon should be part of a 3-stage evolution line (Base -> Stage 1 -> Stage 2).
+3. Some Pokemon should be part of a 2-stage evolution line.
+4. A few Pokemon should have no evolutions (1 form only)."""
 	
 	var full_prompt = system_prompt + "\n\n" + context
 	
-	generation_progress.emit("Stage 4/4: Requesting Pokedex Data...")
+	generation_progress.emit("Stage 3/4: Requesting Pokedex Data...")
+	llm_client.generate_json(full_prompt, schema)
+
+# --- Stage 4: Moves ---
+func _start_stage_4_moves():
+	print("\n>>> Stage 4: Moves\n")
+	
+	current_stage = GenerationStage.WORLD_MOVES
+	generation_stage_changed.emit(current_stage)
+	
+	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
+	context += "Pokemon List:\n"
+	for p in current_world_data.pokedex:
+		context += "- %s (ID: %s, Types: %s): %s\n" % [p.name, p.id, ", ".join(p.types), p.description]
+		
+	var numMoves: int = floor(current_world_data.pokedex.size() * 1.5)
+	
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"moves": {
+				"type": "ARRAY",
+				"description": "A comprehensive master list of unique, balanced, thematic moves. Generate exactly %d shared moves that cover all elemental types and mechanics. These are the ONLY moves that exist in the game." % numMoves,
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"id": {"type": "STRING", "description": "e.g. 'scratch', 'cyber_beam'"},
+						"name": {"type": "STRING"},
+						"type": {"type": "STRING", "description": "The elemental type of the move e.g. 'Normal', 'Electric'"},
+						"tier": {"type": "INTEGER", "description": "Power Tier 1-4 based on the Core Scaling Rules."},
+						"power": {"type": "INTEGER", "description": "Base power from 0 to 150. 0 for status moves."},
+						"accuracy": {"type": "INTEGER", "description": "1 to 100 accuracy."},
+						"description": {"type": "STRING", "description": "In-game mechanical description of the move."},
+						"effects": {
+							"type": "ARRAY",
+							"description": "List of effects triggered by this move.",
+							"items": {
+								"type": "OBJECT",
+								"properties": {
+									"trigger": {"type": "STRING", "description": "Allowed: 'on_hit', 'on_use', 'on_miss'"},
+									"condition": {
+										"type": "OBJECT",
+										"description": "Conditions for this effect. e.g. {'chance': 0.1} for 10% chance.",
+										"properties": {"chance": {"type": "NUMBER"}}
+									},
+									"action": {"type": "STRING", "description": "Allowed: 'deal_damage', 'apply_status', 'modify_stat', 'heal', 'recoil', 'lifesteal'"},
+									"target": {"type": "STRING", "description": "Allowed: 'enemy', 'self', 'all_enemies'"},
+									"status_type": {"type": "STRING", "description": "If action=apply_status. Allowed: 'burn', 'freeze', 'paralysis', 'poison', 'sleep', 'confusion', 'flinch'"},
+									"stat": {"type": "STRING", "description": "If action=modify_stat. Allowed: 'attack', 'defense', 'special_attack', 'special_defense', 'speed', 'accuracy', 'evasion'"},
+									"stages": {"type": "INTEGER", "description": "If action=modify_stat. e.g. 1, -1"},
+									"percent": {"type": "NUMBER", "description": "If action is heal, recoil, or lifesteal. A float between 0.0 and 1.0 representing percentage."}
+								},
+								"required": ["trigger", "action", "target"]
+							}
+						}
+					},
+					"required": ["id", "name", "type", "power", "accuracy", "description"]
+				}
+			},
+			"pokemon_move_assignments": {
+				"type": "ARRAY",
+				"description": "Assignments mapping each generated Pokemon to their learnset and compatible TM/item moves.",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"pokemon_id": {"type": "STRING", "description": "The exact ID of the Pokemon."},
+						"level_up_moves": {
+							"type": "ARRAY",
+							"description": "10 to 15 moves learned by leveling up, spaced every 3-5 levels starting from level 1. Pull exclusively from the generated 'moves' array IDs, matching the move's Tier to the appropriate level range.",
+							"items": {
+								"type": "OBJECT",
+								"properties": {
+									"level": {"type": "INTEGER", "description": "Level the move is learned (e.g., 1, 7, 14, 21)."},
+									"move_id": {"type": "STRING", "description": "The ID of the move learned. MUST match an exact ID from the 'moves' array."}
+								},
+								"required": ["level", "move_id"]
+							}
+						},
+						"item_moves": {
+							"type": "ARRAY",
+							"description": "List of compatible move IDs from the shared 'moves' array that this Pokemon can learn via items/TMs. Based on its description and type.",
+							"items": {"type": "STRING"}
+						}
+					},
+					"required": ["pokemon_id", "level_up_moves", "item_moves"]
+				}
+			}
+		},
+		"required": ["moves", "pokemon_move_assignments"]
+	}
+	
+	var system_prompt = """You are an expert Pokemon game designer. Based on the theme, plot, and the generated Pokemon list, invent a list of retro-style Pokemon moves.
+Generate EXACTLY %d moves that form the master move pool for this world. 
+
+CORE SCALING RULES & MOVE GENERATION GUIDELINES:
+You must strictly adhere to the following power curve based on the "tier" of the move:
+- Tier 1 (Levels 1–10, "The Early Game"): Max Base Power (BP): 20–40. Utility moves, weak STAB moves, or basic normal attacks. High Accuracy (95-100%%), High PP.
+- Tier 2 (Levels 11–25, "The Mid Game"): Max Base Power (BP): 45–65. Reliable elemental attacks or moves with minor secondary effects (flinch chance, lower speed). Medium PP.
+- Tier 3 (Levels 26–45, "The Late Game"): Max Base Power (BP): 70–90. Strong staple attacks or powerful setup moves. Lower PP.
+- Tier 4 (Levels 46+, "Ultimate Moves"): Max Base Power (BP): 95–120+. Massive damage with drawbacks (recoil, stat drops, low accuracy). Low PP.
+
+Pacing: Do not grant a move every single level. Space them out every 3 to 5 levels in the level-up tables.
+Variety: Include a mix of Status (stat changes/effects), Physical (contact), and Special (energy/projectiles) moves.
+Thematic Consistency: Ensure the moves logically match the creature's physical description and elemental type.
+
+Assign each Pokemon its specific level-up learnset and item compatible moves strictly drawing from the generated master move pool. Do NOT invent move IDs that are not present in the master list.
+Each move MUST be formatted according to the provided JSON schema.
+
+CRITICAL INSTRUCTION: You MUST construct the "effects" array using ONLY the exact strings listed below. Do NOT invent new actions, targets, stats, or status types.
+
+ALLOWED ACTIONS: "deal_damage", "apply_status", "modify_stat", "heal", "recoil", "lifesteal"
+ALLOWED TARGETS: "enemy", "self", "all_enemies"
+ALLOWED STATS: "attack", "defense", "special_attack", "special_defense", "speed", "accuracy", "evasion"
+ALLOWED STATUS TYPES: "burn", "freeze", "paralysis", "poison", "sleep", "confusion", "flinch"
+ALLOWED TRIGGERS: "on_use", "on_hit", "on_miss"
+
+EXAMPLES OF VALID EFFECTS ARRAYS:
+1. Basic Attack: 
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}]
+
+2. Attack with 30%% Burn Chance: 
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "condition": {"chance": 0.3}, "action": "apply_status", "target": "enemy", "status_type": "burn"}]
+
+3. Swords Dance (Attack +2): 
+[{"trigger": "on_use", "action": "modify_stat", "target": "self", "stat": "attack", "stages": 2}]
+
+4. Giga Drain (Damage + Heal 50%% of damage dealt): 
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "lifesteal", "target": "self", "percent": 0.5}]
+
+5. Take Down (High damage + Recoil damage to self):
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "recoil", "target": "self", "percent": 0.25}]
+
+6. Superpower (Huge damage, but lowers user's Attack and Defense):
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "attack", "stages": -1}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "defense", "stages": -1}]""" % numMoves
+	var full_prompt = system_prompt + "\n\n" + context
+	
+	generation_progress.emit("Stage 4/4: Requesting Moves Data...")
 	llm_client.generate_json(full_prompt, schema)
 
 func _on_llm_completed(data: Dictionary):
@@ -290,9 +394,9 @@ func _on_llm_completed(data: Dictionary):
 				_process_stage_1(data)
 			GenerationStage.WORLD_ZONES:
 				_process_stage_2(data)
-			GenerationStage.WORLD_MOVES:
-				_process_stage_3(data)
 			GenerationStage.WORLD_POKEDEX:
+				_process_stage_3(data)
+			GenerationStage.WORLD_MOVES:
 				_process_stage_4(data)
 
 func _process_pokemon_data(data: Dictionary):
@@ -313,6 +417,8 @@ func _process_pokemon_data(data: Dictionary):
 	
 	var image_prompt_text = data.get("imagePrompt", "A cute monster.")
 	
+	image_prompt_text += " 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The character has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
+	
 	generation_progress.emit("Requesting Image Generation from Flux...")
 	image_client.generate_image(image_prompt_text)
 
@@ -322,6 +428,11 @@ func _process_stage_1(data: Dictionary):
 	current_world_data.name = data.get("name", "Unknown Region")
 	current_world_data.description = data.get("description", "")
 	current_world_data.plot_summary = data.get("plot_summary", "")
+	current_world_data.core_conflict = data.get("core_conflict", "")
+	current_world_data.inciting_incident = data.get("inciting_incident", "")
+	current_world_data.rising_action = dict_get_string_array(data, "rising_action")
+	current_world_data.climax = data.get("climax", "")
+	current_world_data.resolution = data.get("resolution", "")
 	
 	var characters_data = data.get("major_characters", [])
 	for char_dict in characters_data:
@@ -329,6 +440,8 @@ func _process_stage_1(data: Dictionary):
 		c.id = char_dict.get("id", str(randi()))
 		c.name = char_dict.get("name", "")
 		c.role = char_dict.get("role", "NPC")
+		c.motivation = char_dict.get("motivation", "")
+		c.flaw = char_dict.get("flaw", "")
 		c.dialog_tree = {"description": dict_get(char_dict, "description", "")}
 		current_world_data.major_characters.append(c)
 		
@@ -342,6 +455,9 @@ func _process_stage_2(data: Dictionary):
 		z.id = zone_dict.get("id", str(randi()))
 		z.name = zone_dict.get("name", "")
 		z.description = zone_dict.get("description", "")
+		z.narrative_purpose = zone_dict.get("narrative_purpose", "")
+		z.landmarks = dict_get_string_array(zone_dict, "landmarks")
+		z.gate_obstacle = zone_dict.get("gate_obstacle", "")
 		z.zone_type = zone_dict.get("zone_type", RegionData.ZoneType.ROUTE) as RegionData.ZoneType
 		z.connected_regions = dict_get_string_array(zone_dict, "connected_regions")
 		current_world_data.zones.append(z)
@@ -349,12 +465,7 @@ func _process_stage_2(data: Dictionary):
 	_start_stage_3_moves()
 
 func _process_stage_3(data: Dictionary):
-	generation_progress.emit("Parsing Stage 3 Moves...")
-	current_world_data.moves = data.get("moves", [])
-	_start_stage_4_pokedex()
-
-func _process_stage_4(data: Dictionary):
-	generation_progress.emit("Parsing Stage 4 Pokedex...")
+	generation_progress.emit("Parsing Stage 3 Pokedex...")
 	var pokedex_data = data.get("pokedex", [])
 	for pd in pokedex_data:
 		var p = PokemonData.new()
@@ -370,12 +481,49 @@ func _process_stage_4(data: Dictionary):
 		p.speed = pd.get("speed", 50)
 		p.evolves_to = pd.get("evolves_to", "")
 		p.evolution_requirements = pd.get("evolution_requirements", "")
-		p.movepool = pd.get("movepool", [])
-		p.found_in_zones = dict_get_string_array(pd, "found_in_zones")
+		p.movepool = [] # Will be populated in Stage 4
+		var found: Array[String] = []
+		for f in pd.get("found_in_zones", []):
+			found.append(str(f))
+		p.found_in_zones = found
+		
+		p.is_starter = pd.get("is_starter", false)
 		p.image_prompt = pd.get("imagePrompt", "")
 		current_world_data.pokedex.append(p)
 		_pending_pokedex_images.append(p)
+		
+	# Reverse map: populate RegionData possible_encounters from Pokemon found_in_zones
+	for p in current_world_data.pokedex:
+		for zid in p.found_in_zones:
+			for z in current_world_data.zones:
+				if z.id == zid:
+					if not z.possible_encounters.has(p.id):
+						z.possible_encounters.append(p.id)
+					break
+					
+	_start_stage_4_moves()
+
+func _process_stage_4(data: Dictionary):
+	generation_progress.emit("Parsing Stage 4 Moves...")
+	current_world_data.moves = data.get("moves", [])
+	var assignments = data.get("pokemon_move_assignments", [])
 	
+	# Assign the specific learnsets and machine moves
+	for assignment in assignments:
+		var pid = assignment.get("pokemon_id", "")
+		if pid != "":
+			for p in current_world_data.pokedex:
+				if p.id == pid:
+					p.movepool = assignment.get("level_up_moves", [])
+					p.machine_moves = dict_get_string_array(assignment, "item_moves")
+					break
+	
+	# Fallback logic to give a basic move if the LLM hallucinated the assignment or left it empty
+	for p in current_world_data.pokedex:
+		if p.movepool.is_empty() and current_world_data.moves.size() > 0:
+			var rand_move = current_world_data.moves[randi() % current_world_data.moves.size()]
+			p.movepool.append({"level": 1, "move_id": rand_move.get("id", "")})
+			
 	_total_pokedex_images = _pending_pokedex_images.size()
 	if _total_pokedex_images > 0:
 		_process_next_image()
@@ -390,7 +538,8 @@ func _process_next_image():
 	current_pokemon_data = _pending_pokedex_images.pop_front()
 	var current = _total_pokedex_images - _pending_pokedex_images.size()
 	generation_progress.emit("Generating Image %d of %d: %s..." % [current, _total_pokedex_images, current_pokemon_data.name])
-	image_client.generate_image(current_pokemon_data.image_prompt)
+	var final_prompt = current_pokemon_data.image_prompt + " 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The character has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
+	image_client.generate_image(final_prompt)
 
 func _finish_world_generation():
 	generation_progress.emit("World Generation Complete!")
@@ -421,7 +570,7 @@ func _on_image_completed(texture: ImageTexture):
 		current_pokemon_data.image_texture = texture
 		pokemon_generated.emit(current_pokemon_data)
 		
-		if current_world_data != null and current_stage == GenerationStage.WORLD_POKEDEX:
+		if current_world_data != null and current_stage == GenerationStage.WORLD_MOVES:
 			_process_next_image()
 		else:
 			generation_progress.emit("Image generation complete!")
@@ -432,7 +581,7 @@ func _on_image_error(msg: String):
 	if current_pokemon_data:
 		pokemon_generated.emit(current_pokemon_data)
 		
-		if current_world_data != null and current_stage == GenerationStage.WORLD_POKEDEX:
+		if current_world_data != null and current_stage == GenerationStage.WORLD_MOVES:
 			_process_next_image()
 		else:
 			current_pokemon_data = null

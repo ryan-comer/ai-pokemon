@@ -6,6 +6,11 @@ extends Resource
 @export var theme_prompt: String = "" # The original prompt used to generate this world (e.g. "Cyberpunk")
 @export var description: String = ""
 @export var plot_summary: String = ""
+@export var core_conflict: String = ""
+@export var inciting_incident: String = ""
+@export var rising_action: Array[String] = []
+@export var climax: String = ""
+@export var resolution: String = ""
 
 # Keep track of what has been generated for this world
 @export var zones: Array[RegionData] = [] # Node graph of zones
@@ -32,6 +37,11 @@ func to_dict() -> Dictionary:
 		"theme_prompt": theme_prompt,
 		"description": description,
 		"plot_summary": plot_summary,
+		"core_conflict": core_conflict,
+		"inciting_incident": inciting_incident,
+		"rising_action": rising_action,
+		"climax": climax,
+		"resolution": resolution,
 		"zones": zones_dict,
 		"major_characters": chars_dict,
 		"moves": moves,

@@ -64,6 +64,11 @@ func _on_move_selected(index: int):
 	stats += "[b]Description:[/b]\n"
 	stats += "[color=#cccccc]%s[/color]\n\n" % a.get("description", "")
 	
+	var effects = a.get("effects", [])
+	if not effects.is_empty():
+		var json = JSON.stringify(effects, "  ")
+		stats += "[color=#aaeeaa][b]DSL Ruleset:[/b][/color]\n" + json + "\n\n"
+	
 	# Find pokemon that have this move in their movepool
 	var mons_with_move = []
 	for p in current_world.pokedex:

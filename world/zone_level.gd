@@ -4,12 +4,23 @@ extends Node2D
 @onready var player = $Player
 @onready var loading_ui = $CanvasLayer/PanelContainer
 @onready var status_label = $CanvasLayer/PanelContainer/VBoxContainer/MarginContainer/StatusLabel
+@onready var pokemon_btn = $CanvasLayer/HUD/PokemonBtn
+@onready var party_viewer = $CanvasLayer/PartyViewer
 
 var image_client: ImageClient
 var generator: ZoneGenerator
 
+var encounter_coords: Array[Vector2i] = []
+var current_region_data: RegionData
+
 func _ready():
+	player.player_stepped.connect(_on_player_stepped)
+	pokemon_btn.pressed.connect(_on_pokemon_btn_pressed)
 	_check_player_sprite()
+	
+func _on_pokemon_btn_pressed():
+	party_viewer.setup_party()
+	party_viewer.show()
 
 func _check_player_sprite():
 	if GameManager.current_save and GameManager.current_save.image_texture == null:
@@ -19,7 +30,7 @@ func _check_player_sprite():
 		add_child(image_client)
 		image_client.image_generated.connect(_on_player_image_generated)
 		image_client.generation_failed.connect(_on_player_image_failed)
-		var prompt = "A cool 2D top down RPG pixel art trainer character sprite, pokemon style."
+		var prompt = "A cool 2D top down RPG pixel art trainer character sprite, pokemon style. 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The character has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
 		if GameManager.current_world:
 			if GameManager.current_world.theme_prompt != "":
 				prompt += " Theme: " + GameManager.current_world.theme_prompt + "."
@@ -51,7 +62,7 @@ func _check_and_load_zone():
 	
 	for z in GameManager.current_world.zones:
 		if z.id == region_id:
-			current_region = z
+			current_region_data = z
 			break
 			
 	var zone_data = AssetManager.load_zone_data(region_id, GameManager.current_world.id)
@@ -61,7 +72,7 @@ func _check_and_load_zone():
 		loading_ui.hide()
 		_build_scene(zone_data)
 	else:
-		if current_region == null:
+		if current_region_data == null:
 			# Needs a region to generate anything
 			status_label.text = "Error: No region data found to generate zone from!"
 			return
@@ -76,7 +87,7 @@ func _check_and_load_zone():
 		generator.generation_complete.connect(_on_generation_complete)
 		generator.error_occurred.connect(_on_generation_error)
 		
-		generator.generate_zone(current_region)
+		generator.generate_zone(current_region_data)
 
 func _on_generation_progress(msg: String):
 	status_label.text = msg
@@ -91,6 +102,7 @@ func _on_generation_complete(zone_data: ZoneGenerationData):
 
 func _build_scene(data: ZoneGenerationData):
 	print("Building Tilemap for Zone ", data.zone_id)
+	encounter_coords.clear()
 	
 	var ts = TileSet.new()
 	ts.tile_size = Vector2i(64, 64)
@@ -109,6 +121,11 @@ func _build_scene(data: ZoneGenerationData):
 		var a_coord = Vector2i(int(coords_array[0]), int(coords_array[1]))
 		
 		t_source.create_tile(a_coord)
+		
+		var is_encounter = tile_info.get("is_encounter_tile", false)
+		if typeof(is_encounter) == TYPE_STRING: is_encounter = (is_encounter.to_lower() == "true")
+		if is_encounter:
+			encounter_coords.append(a_coord)
 		
 		var is_solid_val = tile_info.get("is_solid", false)
 		if typeof(is_solid_val) == TYPE_STRING:
@@ -150,13 +167,31 @@ func _build_scene(data: ZoneGenerationData):
 					
 	# Find first empty walkable tile near middle ideally, but for now spawn at simple spot:
 	# Multiply by 64 for world space and offset by 32 (half tile)
-	player.global_position = Vector2(spawn_pos.x * 64 + 32, spawn_pos.y * 64 + 32)
+	var spawn_pixel_pos = Vector2(spawn_pos.x * 64 + 32, spawn_pos.y * 64 + 32)
 	
+	var prev_id = ""
+	if GameManager.current_save:
+		prev_id = GameManager.current_save.previous_region_id
+		
+	var max_y = grid.size() - 1
+	var max_x = grid[0].size() - 1 if grid.size() > 0 else 0
+		
 	for b in data.buildings:
-		_instantiate_building(b)
+		var sp = _instantiate_building(b, prev_id)
+		if sp != null: spawn_pixel_pos = sp
 		
 	for t in data.transitions:
-		_instantiate_transition(t)
+		var sp = _instantiate_transition(t, prev_id, max_x, max_y)
+		if sp != null: spawn_pixel_pos = sp
+		
+	var use_last_pos = false
+	if GameManager.current_save and (GameManager.current_save.last_pos_x != 0.0 or GameManager.current_save.last_pos_y != 0.0):
+		player.global_position = Vector2(GameManager.current_save.last_pos_x, GameManager.current_save.last_pos_y)
+		use_last_pos = true
+		
+	if not use_last_pos:
+		# Use default spawned position
+		player.global_position = spawn_pixel_pos
 	
 	if GameManager.current_save and GameManager.current_save.image_texture:
 		var tex = GameManager.current_save.image_texture
@@ -194,8 +229,8 @@ func _add_rect_shape(body: StaticBody2D, pos: Vector2, size: Vector2):
 	col.position = pos
 	body.add_child(col)
 
-func _instantiate_building(b: BuildingData):
-	if not b.image_texture: return
+func _instantiate_building(b: BuildingData, prev_id: String):
+	if not b.image_texture: return null
 	
 	var base_node = Node2D.new()
 	base_node.name = "Building_" + b.id
@@ -278,13 +313,25 @@ func _instantiate_building(b: BuildingData):
 	base_node.add_child(entrance_area)
 	
 	add_child(base_node)
-
-func _instantiate_transition(t: Dictionary):
-	var target_zone_id = t.get("target_zone_id", "")
-	if target_zone_id == "": return
 	
-	var x = t.get("x", 0) * 64
-	var y = t.get("y", 0) * 64
+	if b.interior_zone_id == prev_id:
+		var global_door = Vector2(px_x, px_y) + ent_col.position
+		var spawn_offset = Vector2(0, 70)
+		if b.entrance_dir == "top": spawn_offset = Vector2(0, -70)
+		elif b.entrance_dir == "left": spawn_offset = Vector2(-70, 0)
+		elif b.entrance_dir == "right": spawn_offset = Vector2(70, 0)
+		return global_door + spawn_offset
+		
+	return null
+
+func _instantiate_transition(t: Dictionary, prev_id: String, max_x: int, max_y: int):
+	var target_zone_id = t.get("target_zone_id", "")
+	if target_zone_id == "": return null
+	
+	var grid_x = t.get("x", 0)
+	var grid_y = t.get("y", 0)
+	var x = grid_x * 64
+	var y = grid_y * 64
 	
 	var transition_area = Area2D.new()
 	transition_area.name = "Transition_" + target_zone_id
@@ -298,6 +345,29 @@ func _instantiate_transition(t: Dictionary):
 	
 	transition_area.body_entered.connect(_on_transition_entered.bind(target_zone_id, "Transition point"))
 	add_child(transition_area)
+	
+	if target_zone_id == prev_id:
+		var spawn_offset = Vector2(0, 70) # Default spawn below
+		
+		var dist_top = grid_y
+		var dist_bottom = max_y - grid_y
+		var dist_left = grid_x
+		var dist_right = max_x - grid_x
+		
+		var min_dist = min(dist_top, min(dist_bottom, min(dist_left, dist_right)))
+		
+		if min_dist == dist_top:
+			spawn_offset = Vector2(0, 70) # Spawn below (move inward from top)
+		elif min_dist == dist_bottom:
+			spawn_offset = Vector2(0, -70) # Spawn above (move inward from bottom)
+		elif min_dist == dist_left:
+			spawn_offset = Vector2(70, 0) # Spawn right (move inward from left)
+		elif min_dist == dist_right:
+			spawn_offset = Vector2(-70, 0) # Spawn left (move inward from right)
+			
+		return Vector2(x + 32, y + 32) + spawn_offset
+		
+	return null
 
 func _on_building_entered(body: Node2D, b: BuildingData):
 	if body.name == "Player":
@@ -329,6 +399,75 @@ func _on_transition_entered(body: Node2D, target_zone_id: String, msg_context: S
 
 func _transition_to_zone(target_zone_id: String, context: String):
 	print("Player entered ", context, ". Transitioning to: ", target_zone_id)
+	GameManager.current_save.previous_region_id = GameManager.current_save.current_region_id
 	GameManager.current_save.current_region_id = target_zone_id
+	GameManager.current_save.last_pos_x = 0.0
+	GameManager.current_save.last_pos_y = 0.0
 	AssetManager.save_player_data(GameManager.current_save)
 	get_tree().reload_current_scene()
+	
+func _on_player_stepped():
+	if loading_ui.visible or party_viewer.visible: return
+	if current_region_data == null:
+		print("Debug: No current_region_data found!")
+		return
+	if current_region_data.possible_encounters.is_empty():
+		print("Debug: No possible encounters for region: ", current_region_data.name)
+		return
+	
+	var tile_pos = tile_map.local_to_map(player.global_position)
+	var atlas_coords = tile_map.get_cell_atlas_coords(0, tile_pos)
+	
+	print("Debug: Stepped on map cell ", tile_pos, " (Atlas coords: ", atlas_coords, ")")
+	if encounter_coords.is_empty():
+		print("Debug: No encounter tiles exist in this zone's tile dictionary.")
+	
+	if atlas_coords in encounter_coords:
+		print("Debug: Standing on Encounter Tile! Rolling 10% RNG...")
+		if randf() < 0.10: # 10% chance
+			_trigger_wild_encounter()
+		else:
+			print("Debug: RNG failed. Safe.")
+
+func _trigger_wild_encounter():
+	print("Wild Encounter Triggered!")
+	
+	# Save exact position so they return here
+	GameManager.current_save.last_pos_x = player.global_position.x
+	GameManager.current_save.last_pos_y = player.global_position.y
+	AssetManager.save_player_data(GameManager.current_save)
+	
+	# Generate Wild Pokemon
+	var base_id = current_region_data.possible_encounters.pick_random()
+	var base_pokemon: PokemonData = null
+	for pokedex_entry in GameManager.current_world.pokedex:
+		if pokedex_entry.id == base_id:
+			base_pokemon = pokedex_entry
+			break
+			
+	if not base_pokemon:
+		# Fallback if ID not found somehow
+		base_pokemon = GameManager.current_world.pokedex[0]
+	
+	# Pass the raw PokemonData. The combat screen will wrap it in CombatPokemon and assign levels.
+	GameManager.enemy_combat_party = [base_pokemon]
+	
+	# Load player's actual party into GameManager
+	var actual_party: Array[PokemonData] = []
+	for pid in GameManager.current_save.party_pokemon_ids:
+		var p: PokemonData = null
+		for pokedex_entry in GameManager.current_world.pokedex:
+			if pokedex_entry.id == pid:
+				p = pokedex_entry
+				break
+		
+		if p:
+			actual_party.append(p)
+		
+	if actual_party.is_empty():
+		# Fallback if no party (shouldn't happen in a real game)
+		actual_party.append(GameManager.current_world.pokedex[0])
+		
+	GameManager.player_combat_party = actual_party
+	
+	get_tree().change_scene_to_file("res://ui/combat_screen.tscn")

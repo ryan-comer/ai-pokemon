@@ -257,6 +257,62 @@ layout_mode = 2
 size_flags_horizontal = 3
 text = "Activate"
 
+[node name="PokemonMenu" type="VBoxContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Label" type="Label" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonMenu"]
+layout_mode = 2
+text = "Choose a Pokémon"
+horizontal_alignment = 1
+
+[node name="PokemonList" type="ItemList" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonMenu"]
+layout_mode = 2
+size_flags_vertical = 3
+fixed_icon_size = Vector2(32, 32)
+
+[node name="CancelPokemonBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonMenu"]
+layout_mode = 2
+text = "Cancel"
+
+[node name="PokemonDetailMenu" type="VBoxContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="HBox" type="HBoxContainer" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonDetailMenu"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="IconRect" type="TextureRect" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonDetailMenu/HBox"]
+custom_minimum_size = Vector2(64, 64)
+layout_mode = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="StatsLabel" type="RichTextLabel" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonDetailMenu/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+bbcode_enabled = true
+
+[node name="MovesLabel" type="RichTextLabel" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonDetailMenu/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+bbcode_enabled = true
+
+[node name="CancelDetailBtn" type="Button" parent="BottomUI/ActionPanel/MarginContainer/Menus/PokemonDetailMenu"]
+layout_mode = 2
+text = "Back"
+
 [node name="EndBattleBtn" type="Button" parent="."]
 visible = false
 layout_mode = 1

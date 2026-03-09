@@ -15,11 +15,14 @@ extends Resource
 @export var speed: int = 50
 
 @export var movepool: Array = [] # Array of Dicts: {"level": int, "move_id": "..."}
+@export var machine_moves: Array[String] = [] # Array of Move IDs compatible via TMs/items
 
 @export var evolution_requirements: String = ""
 @export var evolves_to: String = ""
 
 @export var found_in_zones: Array[String] = [] # Array of Zone IDs
+
+@export var is_starter: bool = false
 
 @export var image_prompt: String = ""
 
@@ -38,8 +41,10 @@ func to_dict() -> Dictionary:
 		"special_defense": special_defense,
 		"speed": speed,
 		"movepool": movepool,
+		"machine_moves": machine_moves,
 		"evolution_requirements": evolution_requirements,
 		"evolves_to": evolves_to,
 		"found_in_zones": found_in_zones,
+		"is_starter": is_starter,
 		"image_prompt": image_prompt
 	}

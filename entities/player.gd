@@ -1,6 +1,9 @@
 extends CharacterBody2D
 
+signal player_stepped
+
 const SPEED = 250.0
+var accumulated_distance: float = 0.0
 
 func _physics_process(delta):
 	var dir = Vector2.ZERO
@@ -13,6 +16,10 @@ func _physics_process(delta):
 	
 	if direction:
 		velocity = direction * SPEED
+		accumulated_distance += velocity.length() * delta
+		if accumulated_distance >= 64.0:
+			accumulated_distance -= 64.0
+			player_stepped.emit()
 	else:
 		velocity = Vector2.ZERO
 
