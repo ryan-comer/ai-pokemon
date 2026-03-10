@@ -89,14 +89,14 @@ func generate_game_world(prompt: String):
 			"name": {"type": "STRING"},
 			"description": {"type": "STRING", "description": "The Hook: Establish the overarching theme and setting. Is it a classic tournament or a gritty survival scenario?"},
 			"plot_summary": {"type": "STRING", "description": "The overall narrative arc and plot of this game world."},
-			"core_conflict": {"type": "STRING", "description": "What is the fundamental problem in this world that only the player can solve?"},
-			"inciting_incident": {"type": "STRING", "description": "What forces the player to leave their starting location?"},
-			"rising_action": {
+			"track_a_personal_quest": {"type": "STRING", "description": "The player's primary motivation (The Climb), e.g., 'Win the Tournament', 'Find my Father'."},
+			"track_b_disruptor": {"type": "STRING", "description": "An external threat (The Disruptor) that actively changes the world state, seizing gates or blocking paths."},
+			"intersection_events": {
 				"type": "ARRAY",
-				"description": "2-3 specific events where the player uncovers the Villainous Faction's plot while progressing.",
+				"description": "2-3 specific events where Track B interferes with Track A, forcing the player to engage with the threat to regain access to their personal goal.",
 				"items": {"type": "STRING"}
 			},
-			"climax": {"type": "STRING", "description": "Where the final confrontation takes place, the stakes, and the legendary/boss monster involved."},
+			"convergence_point": {"type": "STRING", "description": "The final area where the player's personal quest and the disruptor's plot converge, testing all learned mechanics."},
 			"resolution": {"type": "STRING", "description": "What does the world look like after the player succeeds?"},
 			"major_characters": {
 				"type": "ARRAY",
@@ -115,7 +115,7 @@ func generate_game_world(prompt: String):
 				}
 			}
 		},
-		"required": ["name", "description", "plot_summary", "core_conflict", "inciting_incident", "rising_action", "climax", "resolution", "major_characters"]
+		"required": ["name", "description", "plot_summary", "track_a_personal_quest", "track_b_disruptor", "intersection_events", "convergence_point", "resolution", "major_characters"]
 	}
 	
 	var system_prompt = """You are a Lead Narrative Designer and World Builder for a retro 2D monster-taming game. Your task is to generate a comprehensive, interconnected story bible. The output must be highly detailed, tying narrative progression directly to gameplay zones.
@@ -156,7 +156,30 @@ func _start_stage_2_zones():
 							"description": "Describe 2-3 key landmarks in this zone.",
 							"items": {"type": "STRING"}
 						},
-						"gate_obstacle": {"type": "STRING", "description": "What specifically prevents the player from moving to the next zone until the local beat is defeated?"},
+						"apex_objective": {"type": "STRING", "description": "The Boss, Terminal, or Ritual that must be completed to clear this zone."},
+						"validation_token": {"type": "STRING", "description": "The item or ability granted after completing the Apex Objective (e.g. 'Volcano Badge', 'Level 2 Clearance')."},
+						"hard_gates": {
+							"type": "ARRAY",
+							"description": "Physical barriers early in the zone requiring a specific item/ability to bypass.",
+							"items": {"type": "STRING"}
+						},
+						"soft_gates": {
+							"type": "ARRAY",
+							"description": "Skill checks like high-level enemies or hazards that make progress difficult without the right checkpoint reward.",
+							"items": {"type": "STRING"}
+						},
+						"quest_unit": {
+							"type": "OBJECT",
+							"description": "The Objective Loop structure for this zone.",
+							"properties": {
+								"introduction": {"type": "STRING", "description": "The Hook: Player arrives and identifies the Apex Objective."},
+								"barrier": {"type": "STRING", "description": "The Lock: The path is blocked by a physical or narrative gate."},
+								"diversion": {"type": "STRING", "description": "The Sub-Quest: Player must find an NPC/Location to acquire the key."},
+								"conflict": {"type": "STRING", "description": "The Friction: Antagonist Force interferes with the search."},
+								"resolution": {"type": "STRING", "description": "The Checkpoint: Player gains the key and unlocks the next area."}
+							},
+							"required": ["introduction", "barrier", "diversion", "conflict", "resolution"]
+						},
 						"zone_type": {"type": "INTEGER", "description": "0 for TOWN, 1 for ROUTE, 2 for DUNGEON"},
 						"connected_regions": {
 							"type": "ARRAY",
@@ -164,18 +187,19 @@ func _start_stage_2_zones():
 							"items": {"type": "STRING"}
 						}
 					},
-					"required": ["id", "name", "description", "narrative_purpose", "landmarks", "gate_obstacle", "zone_type", "connected_regions"]
+					"required": ["id", "name", "description", "narrative_purpose", "landmarks", "apex_objective", "validation_token", "hard_gates", "soft_gates", "quest_unit", "zone_type", "connected_regions"]
 				}
 			}
 		},
 		"required": ["zones"]
 	}
 	
-	var system_prompt = """You are an expert Pokemon game designer. Based on the provided theme, plot, and characters, generate a JSON structure defining the regions (zones) of the game world.
-The 'zones' array must form a cohesive node graph of interconnected areas.
-Towns and Cities (Zone 0) are safe zones for narrative, healing, and Gyms.
+	var system_prompt = """You are an expert game designer. Based on the provided theme, plot, and characters, generate a JSON structure defining the regions (zones) of the game world.
+The 'zones' array must form a cohesive node graph of interconnected areas utilizing a "Lock and Key" Geography (Metroidvania style) progression.
+Towns and Cities (Zone 0) are safe zones for narrative, healing, and Gyms/Hubs.
 Routes (Zone 1) connect towns and dungeons, and feature wild encounters.
-Dungeons (Zone 2) are for puzzles, high-tier loot, and story climaxes."""
+Dungeons (Zone 2) are for puzzles, high-tier loot, and story climaxes.
+Use the supplied Quest Unit template to ensure players hit specific milestones to progress."""
 	
 	var full_prompt = system_prompt + "\n\n" + context
 	
@@ -428,10 +452,10 @@ func _process_stage_1(data: Dictionary):
 	current_world_data.name = data.get("name", "Unknown Region")
 	current_world_data.description = data.get("description", "")
 	current_world_data.plot_summary = data.get("plot_summary", "")
-	current_world_data.core_conflict = data.get("core_conflict", "")
-	current_world_data.inciting_incident = data.get("inciting_incident", "")
-	current_world_data.rising_action = dict_get_string_array(data, "rising_action")
-	current_world_data.climax = data.get("climax", "")
+	current_world_data.track_a_personal_quest = data.get("track_a_personal_quest", "")
+	current_world_data.track_b_disruptor = data.get("track_b_disruptor", "")
+	current_world_data.intersection_events = dict_get_string_array(data, "intersection_events")
+	current_world_data.convergence_point = data.get("convergence_point", "")
 	current_world_data.resolution = data.get("resolution", "")
 	
 	var characters_data = data.get("major_characters", [])
@@ -457,7 +481,18 @@ func _process_stage_2(data: Dictionary):
 		z.description = zone_dict.get("description", "")
 		z.narrative_purpose = zone_dict.get("narrative_purpose", "")
 		z.landmarks = dict_get_string_array(zone_dict, "landmarks")
-		z.gate_obstacle = zone_dict.get("gate_obstacle", "")
+		z.apex_objective = zone_dict.get("apex_objective", "")
+		z.validation_token = zone_dict.get("validation_token", "")
+		z.hard_gates = dict_get_string_array(zone_dict, "hard_gates")
+		z.soft_gates = dict_get_string_array(zone_dict, "soft_gates")
+		
+		var quest_unit = zone_dict.get("quest_unit", {})
+		z.quest_unit_introduction = quest_unit.get("introduction", "")
+		z.quest_unit_barrier = quest_unit.get("barrier", "")
+		z.quest_unit_diversion = quest_unit.get("diversion", "")
+		z.quest_unit_conflict = quest_unit.get("conflict", "")
+		z.quest_unit_resolution = quest_unit.get("resolution", "")
+		
 		z.zone_type = zone_dict.get("zone_type", RegionData.ZoneType.ROUTE) as RegionData.ZoneType
 		z.connected_regions = dict_get_string_array(zone_dict, "connected_regions")
 		current_world_data.zones.append(z)

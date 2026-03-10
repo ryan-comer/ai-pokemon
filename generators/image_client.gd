@@ -51,22 +51,47 @@ func _generate_local(prompt: String, width: int = 1024, height: int = 1024) -> v
 	var actual_prompt = "2D pokedex art of " + prompt + " in the style of pokemon, solid white background, high contrast outline"
 	
 	var prefix = "pokemon_" + str(randi() % 1000000)
-	var workflow = {
-		"6": { "inputs": { "text": actual_prompt, "clip": ["38", 0] }, "class_type": "CLIPTextEncode", "_meta": { "title": "CLIP Text Encode (Positive Prompt)" } },
-		"8": { "inputs": { "samples": ["13", 0], "vae": ["10", 0] }, "class_type": "VAEDecode", "_meta": { "title": "VAE Decode" } },
-		"9": { "inputs": { "filename_prefix": prefix, "images": ["29", 0] }, "class_type": "SaveImage", "_meta": { "title": "Save Image" } },
-		"10": { "inputs": { "vae_name": "flux2-vae.safetensors" }, "class_type": "VAELoader", "_meta": { "title": "Load VAE" } },
-		"12": { "inputs": { "unet_name": "flux2-dev-nvfp4-mixed.safetensors", "weight_dtype": "default" }, "class_type": "UNETLoader", "_meta": { "title": "Load Diffusion Model" } },
-		"13": { "inputs": { "noise": ["25", 0], "guider": ["22", 0], "sampler": ["16", 0], "sigmas": ["48", 0], "latent_image": ["47", 0] }, "class_type": "SamplerCustomAdvanced", "_meta": { "title": "SamplerCustomAdvanced" } },
-		"16": { "inputs": { "sampler_name": "euler" }, "class_type": "KSamplerSelect", "_meta": { "title": "KSamplerSelect" } },
-		"22": { "inputs": { "model": ["12", 0], "conditioning": ["26", 0] }, "class_type": "BasicGuider", "_meta": { "title": "BasicGuider" } },
-		"25": { "inputs": { "noise_seed": randi() % 100000000 }, "class_type": "RandomNoise", "_meta": { "title": "RandomNoise" } },
-		"26": { "inputs": { "guidance": 4.0, "conditioning": ["6", 0] }, "class_type": "FluxGuidance", "_meta": { "title": "FluxGuidance" } },
-		"29": { "inputs": { "image": ["8", 0] }, "class_type": "Image Remove Background (rembg)", "_meta": { "title": "Remove Background" } },
-		"38": { "inputs": { "clip_name": "mistral_3_small_flux2_fp8.safetensors", "type": "flux2", "device": "default" }, "class_type": "CLIPLoader", "_meta": { "title": "Load CLIP" } },
-		"47": { "inputs": { "width": width, "height": height, "batch_size": 1 }, "class_type": "EmptyFlux2LatentImage", "_meta": { "title": "Empty Flux 2 Latent" } },
-		"48": { "inputs": { "steps": 20, "width": width, "height": height }, "class_type": "Flux2Scheduler", "_meta": { "title": "Flux2Scheduler" } }
-	}
+	var workflow = {}
+	
+	var selected_img_model = SettingsManager.get_setting("api", "image_model", "Flux 2 (dev)")
+	
+	if selected_img_model == "Flux 2 Klein":
+		workflow = {
+			"9": { "inputs": { "filename_prefix": prefix, "images": ["29", 0] }, "class_type": "SaveImage", "_meta": { "title": "Save Image" } },
+			"29": { "inputs": { "image": ["75:65", 0] }, "class_type": "Image Remove Background (rembg)", "_meta": { "title": "Remove Background" } },
+			"76": { "inputs": { "value": actual_prompt }, "class_type": "PrimitiveStringMultiline", "_meta": { "title": "Prompt" } },
+			"75:61": { "inputs": { "sampler_name": "euler" }, "class_type": "KSamplerSelect", "_meta": { "title": "KSamplerSelect" } },
+			"75:62": { "inputs": { "steps": 20, "width": ["75:68", 0], "height": ["75:69", 0] }, "class_type": "Flux2Scheduler", "_meta": { "title": "Flux2Scheduler" } },
+			"75:63": { "inputs": { "cfg": 5, "model": ["75:70", 0], "positive": ["75:74", 0], "negative": ["75:67", 0] }, "class_type": "CFGGuider", "_meta": { "title": "CFGGuider" } },
+			"75:64": { "inputs": { "noise": ["75:73", 0], "guider": ["75:63", 0], "sampler": ["75:61", 0], "sigmas": ["75:62", 0], "latent_image": ["75:66", 0] }, "class_type": "SamplerCustomAdvanced", "_meta": { "title": "SamplerCustomAdvanced" } },
+			"75:65": { "inputs": { "samples": ["75:64", 0], "vae": ["75:72", 0] }, "class_type": "VAEDecode", "_meta": { "title": "VAE Decode" } },
+			"75:66": { "inputs": { "width": ["75:68", 0], "height": ["75:69", 0], "batch_size": 1 }, "class_type": "EmptyFlux2LatentImage", "_meta": { "title": "Empty Flux 2 Latent" } },
+			"75:67": { "inputs": { "text": "", "clip": ["75:71", 0] }, "class_type": "CLIPTextEncode", "_meta": { "title": "CLIP Text Encode (Negative Prompt)" } },
+			"75:68": { "inputs": { "value": width }, "class_type": "PrimitiveInt", "_meta": { "title": "Width" } },
+			"75:69": { "inputs": { "value": height }, "class_type": "PrimitiveInt", "_meta": { "title": "Height" } },
+			"75:73": { "inputs": { "noise_seed": randi() % 100000000 }, "class_type": "RandomNoise", "_meta": { "title": "RandomNoise" } },
+			"75:70": { "inputs": { "unet_name": "flux-2-klein-base-9b-nvfp4.safetensors", "weight_dtype": "default" }, "class_type": "UNETLoader", "_meta": { "title": "Load Diffusion Model" } },
+			"75:71": { "inputs": { "clip_name": "qwen_3_8b_fp8mixed.safetensors", "type": "flux2", "device": "default" }, "class_type": "CLIPLoader", "_meta": { "title": "Load CLIP" } },
+			"75:72": { "inputs": { "vae_name": "flux2-vae.safetensors" }, "class_type": "VAELoader", "_meta": { "title": "Load VAE" } },
+			"75:74": { "inputs": { "text": ["76", 0], "clip": ["75:71", 0] }, "class_type": "CLIPTextEncode", "_meta": { "title": "CLIP Text Encode (Positive Prompt)" } }
+		}
+	else:
+		workflow = {
+			"6": { "inputs": { "text": actual_prompt, "clip": ["38", 0] }, "class_type": "CLIPTextEncode", "_meta": { "title": "CLIP Text Encode (Positive Prompt)" } },
+			"8": { "inputs": { "samples": ["13", 0], "vae": ["10", 0] }, "class_type": "VAEDecode", "_meta": { "title": "VAE Decode" } },
+			"9": { "inputs": { "filename_prefix": prefix, "images": ["29", 0] }, "class_type": "SaveImage", "_meta": { "title": "Save Image" } },
+			"10": { "inputs": { "vae_name": "flux2-vae.safetensors" }, "class_type": "VAELoader", "_meta": { "title": "Load VAE" } },
+			"12": { "inputs": { "unet_name": "flux2-dev-nvfp4-mixed.safetensors", "weight_dtype": "default" }, "class_type": "UNETLoader", "_meta": { "title": "Load Diffusion Model" } },
+			"13": { "inputs": { "noise": ["25", 0], "guider": ["22", 0], "sampler": ["16", 0], "sigmas": ["48", 0], "latent_image": ["47", 0] }, "class_type": "SamplerCustomAdvanced", "_meta": { "title": "SamplerCustomAdvanced" } },
+			"16": { "inputs": { "sampler_name": "euler" }, "class_type": "KSamplerSelect", "_meta": { "title": "KSamplerSelect" } },
+			"22": { "inputs": { "model": ["12", 0], "conditioning": ["26", 0] }, "class_type": "BasicGuider", "_meta": { "title": "BasicGuider" } },
+			"25": { "inputs": { "noise_seed": randi() % 100000000 }, "class_type": "RandomNoise", "_meta": { "title": "RandomNoise" } },
+			"26": { "inputs": { "guidance": 4.0, "conditioning": ["6", 0] }, "class_type": "FluxGuidance", "_meta": { "title": "FluxGuidance" } },
+			"29": { "inputs": { "image": ["8", 0] }, "class_type": "Image Remove Background (rembg)", "_meta": { "title": "Remove Background" } },
+			"38": { "inputs": { "clip_name": "mistral_3_small_flux2_fp8.safetensors", "type": "flux2", "device": "default" }, "class_type": "CLIPLoader", "_meta": { "title": "Load CLIP" } },
+			"47": { "inputs": { "width": width, "height": height, "batch_size": 1 }, "class_type": "EmptyFlux2LatentImage", "_meta": { "title": "Empty Flux 2 Latent" } },
+			"48": { "inputs": { "steps": 20, "width": width, "height": height }, "class_type": "Flux2Scheduler", "_meta": { "title": "Flux2Scheduler" } }
+		}
 	
 	var payload = {
 		"prompt": workflow

@@ -90,8 +90,8 @@ func generate_zone(region: RegionData):
 						"height_tiles": {"type": "INTEGER", "description": "How tall is the building in tiles (e.g. 3)"},
 						"grid_x": {"type": "INTEGER", "description": "Top-left X coordinate of the building's footprint on the grid"},
 						"grid_y": {"type": "INTEGER", "description": "Top-left Y coordinate of the building's footprint on the grid"},
-						"entrance_dir": {"type": "STRING", "description": "Which side is the door on? 'bottom', 'top', 'left', 'right'. Bottom is preferred."},
-						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade."}
+						"entrance_dir": {"type": "STRING", "description": "Which side is the door on? MUST be 'bottom' (south-facing) for all buildings."},
+						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade. The building MUST be drawn from a front-facing perspective where the entrance is clearly visible on the south/bottom wall."}
 					},
 					"required": ["id", "name", "width_tiles", "height_tiles", "grid_x", "grid_y", "entrance_dir", "image_prompt"]
 				}
@@ -120,8 +120,28 @@ func generate_zone(region: RegionData):
 		full_prompt += "This zone connects to the following region IDs: " + ", ".join(region.connected_regions) + ".\n"
 		full_prompt += "You MUST place at least one exit/transition in the 'transitions' array pointing to each of these connected region IDs, placed logically at the edges of the map or at paths.\n"
 		
-	full_prompt += "Generate a grid size of roughly 15x15. Make sure the ground tile is '0'. Border the map with thick solid walls/trees.\n"
-	full_prompt += "If this is a Town (zone_type=0), highly prioritize adding 2 to 4 'buildings' (e.g. PokeCenter, Mart, Houses). Ensure the building footprint fits within the 15x15 grid."
+	full_prompt += "Make sure the walkable ground tile is '0'.\n"
+	full_prompt += "GLOBAL RULE - Organic Tile Clustering: You MUST group similar tiles together. Water should form continuous ponds, trees should form thick groves, and tall grass should generate in large contiguous patches. Strictly avoid 'checkerboard' or noisy, randomized individual tile placements.\n\n"
+	
+	if region.zone_type == 0:
+		full_prompt += "TOWN DESIGN (Zone Type 0):\n"
+		full_prompt += "- Grid Size: MUST be roughly 25x25 to 30x30.\n"
+		full_prompt += "- Boundaries: The entire outer perimeter must be walled off with a thick border of solid tiles (trees, mountains, or fences).\n"
+		full_prompt += "- Paths First: Generate a clear, connected network of path tiles (brick/gravel) that lead from the zone transitions to the center of town.\n"
+		full_prompt += "- Building Placement: Cluster 3 to 5 'buildings' logically along these paths. You MUST include a PokeCenter and a PokeMart. Key buildings like the PokeCenter and PokeMart should be highly accessible near the center or entrance. Ensure building footprints fit logically. In their image_prompts, PokeCenters MUST have a distinct red roof and white walls. PokeMarts MUST have a distinct blue roof and white walls.\n"
+		full_prompt += "- Safe Zones: Strictly forbid is_encounter_tile = true (tall grass/deep water) inside the main town area.\n"
+	elif region.zone_type == 1:
+		full_prompt += "ROUTE DESIGN (Zone Type 1):\n"
+		full_prompt += "- Grid Size: MUST be rectangular, e.g., 16x40 or 40x16, to emphasize travel.\n"
+		full_prompt += "- Guided Linearity: Create a winding main path connecting the entrance transition to the exit transition. Do not make it a straight line.\n"
+		full_prompt += "- Choke Points: Use natural obstacles (clusters of trees, rock formations, or water) to break up the space and create choke points.\n"
+		full_prompt += "- The Tall Grass Tax: Place large, organic-looking blocks of is_encounter_tile = true (tall grass) that intentionally block the most direct path, forcing the player to walk through them to progress. Avoid scattering single, isolated grass tiles.\n"
+	elif region.zone_type == 2:
+		full_prompt += "DUNGEON DESIGN (Zone Type 2):\n"
+		full_prompt += "- Grid Size: MUST be roughly 35x35 to 40x40.\n"
+		full_prompt += "- Structure: Create a maze-like layout using claustrophobic borders (cave walls or dense thickets).\n"
+		full_prompt += "- Exploration: Build a main critical path that leads to the transitions, but include 2 to 3 deliberate dead-end branches designed for NPC placements or future loot.\n"
+		full_prompt += "- Hostile Ground: The majority of the walkable floor should be flagged as is_encounter_tile = true.\n"
 	
 	llm_client.generate_json(full_prompt, schema)
 

@@ -3,6 +3,7 @@ extends Control
 @onready var gemini_key_edit = $VBoxContainer/GridContainer/GeminiKeyEdit
 @onready var model_option = $VBoxContainer/GridContainer/ModelHBox/ModelOption
 @onready var fetch_models_button = $VBoxContainer/GridContainer/ModelHBox/FetchModelsButton
+@onready var image_model_option = $VBoxContainer/GridContainer/ImageModelOption
 @onready var status_label = $VBoxContainer/StatusLabel
 @onready var save_button = $VBoxContainer/SaveButton
 @onready var back_button = $VBoxContainer/BackButton
@@ -19,6 +20,14 @@ func _ready():
 	var saved_model = SettingsManager.get_setting("api", "gemini_model", "gemini-2.5-flash")
 	model_option.add_item(saved_model)
 	model_option.select(0)
+	
+	image_model_option.add_item("Flux 2 (dev)")
+	image_model_option.add_item("Flux 2 Klein")
+	var saved_img_model = SettingsManager.get_setting("api", "image_model", "Flux 2 (dev)")
+	if saved_img_model == "Flux 2 Klein":
+		image_model_option.select(1)
+	else:
+		image_model_option.select(0)
 	
 	http_request = HTTPRequest.new()
 	add_child(http_request)
@@ -71,6 +80,11 @@ func _on_save_pressed():
 	if model_option.item_count > 0:
 		selected_model = model_option.get_item_text(model_option.selected)
 		SettingsManager.set_setting("api", "gemini_model", selected_model)
+		
+	var selected_image_model = ""
+	if image_model_option.item_count > 0:
+		selected_image_model = image_model_option.get_item_text(image_model_option.selected)
+		SettingsManager.set_setting("api", "image_model", selected_image_model)
 	
 	SettingsManager.save_settings()
 	

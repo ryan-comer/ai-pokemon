@@ -6,10 +6,10 @@ extends Resource
 @export var theme_prompt: String = "" # The original prompt used to generate this world (e.g. "Cyberpunk")
 @export var description: String = ""
 @export var plot_summary: String = ""
-@export var core_conflict: String = ""
-@export var inciting_incident: String = ""
-@export var rising_action: Array[String] = []
-@export var climax: String = ""
+@export var track_a_personal_quest: String = ""
+@export var track_b_disruptor: String = ""
+@export var intersection_events: Array[String] = []
+@export var convergence_point: String = ""
 @export var resolution: String = ""
 
 # Keep track of what has been generated for this world
@@ -37,10 +37,10 @@ func to_dict() -> Dictionary:
 		"theme_prompt": theme_prompt,
 		"description": description,
 		"plot_summary": plot_summary,
-		"core_conflict": core_conflict,
-		"inciting_incident": inciting_incident,
-		"rising_action": rising_action,
-		"climax": climax,
+		"track_a_personal_quest": track_a_personal_quest,
+		"track_b_disruptor": track_b_disruptor,
+		"intersection_events": intersection_events,
+		"convergence_point": convergence_point,
 		"resolution": resolution,
 		"zones": zones_dict,
 		"major_characters": chars_dict,

@@ -126,14 +126,14 @@ func load_game_world(id: String) -> GameWorldData:
 		world.theme_prompt = data.get("theme_prompt", "")
 		world.description = data.get("description", "")
 		world.plot_summary = data.get("plot_summary", "")
-		world.core_conflict = data.get("core_conflict", "")
-		world.inciting_incident = data.get("inciting_incident", "")
+		world.track_a_personal_quest = data.get("track_a_personal_quest", "")
+		world.track_b_disruptor = data.get("track_b_disruptor", "")
 		
-		var rising: Array[String] = []
-		for ra in data.get("rising_action", []): rising.append(str(ra))
-		world.rising_action = rising
+		var intersection: Array[String] = []
+		for ra in data.get("intersection_events", []): intersection.append(str(ra))
+		world.intersection_events = intersection
 		
-		world.climax = data.get("climax", "")
+		world.convergence_point = data.get("convergence_point", "")
 		world.resolution = data.get("resolution", "")
 		
 		var zones_list: Array[RegionData] = []
@@ -148,7 +148,22 @@ func load_game_world(id: String) -> GameWorldData:
 			for l in zd.get("landmarks", []): lmarks.append(str(l))
 			z.landmarks = lmarks
 			
-			z.gate_obstacle = zd.get("gate_obstacle", "")
+			z.apex_objective = zd.get("apex_objective", "")
+			z.validation_token = zd.get("validation_token", "")
+			
+			var hg: Array[String] = []
+			for h in zd.get("hard_gates", []): hg.append(str(h))
+			z.hard_gates = hg
+			
+			var sg: Array[String] = []
+			for s in zd.get("soft_gates", []): sg.append(str(s))
+			z.soft_gates = sg
+			
+			z.quest_unit_introduction = zd.get("quest_unit_introduction", "")
+			z.quest_unit_barrier = zd.get("quest_unit_barrier", "")
+			z.quest_unit_diversion = zd.get("quest_unit_diversion", "")
+			z.quest_unit_conflict = zd.get("quest_unit_conflict", "")
+			z.quest_unit_resolution = zd.get("quest_unit_resolution", "")
 			z.zone_type = zd.get("zone_type", 1)
 			
 			var cr: Array[String] = []

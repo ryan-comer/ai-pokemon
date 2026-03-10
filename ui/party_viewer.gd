@@ -94,7 +94,7 @@ func _on_pokemon_selected(p: PokemonData):
 			var effects = move_data.get("effects", [])
 			if not effects.is_empty():
 				var json = JSON.stringify(effects, "  ")
-				desc += "\n\n[color=#ffffff][b]DSL Ruleset:[/b][/color]\|n" + json.replace("\n", "|n") # Encode newlines to avoid RTF breakages before setting bbcode
+				desc += "\n\n[color=#ffffff][b]DSL Ruleset:[/b][/color]|n" + json.replace("\n", "|n") # Encode newlines to avoid RTF breakages before setting bbcode
 			
 			detail_rt.text = "[color=#cccccc]%s[/color]" % desc.replace("|n", "\n")
 			detail_rt.add_theme_font_size_override("normal_font_size", 18)

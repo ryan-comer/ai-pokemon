@@ -27,20 +27,20 @@ func _populate_tree():
 	story_root.set_text(0, "Narrative Overview")
 	var story_content = "[b]Theme Prompt:[/b]\n[color=#4a90e2]%s[/color]\n\n" % world.theme_prompt
 	story_content += "[b]Core Premise:[/b]\n%s\n\n" % world.description
-	story_content += "[b]Core Conflict:[/b]\n%s\n\n" % world.core_conflict
+	story_content += "[b]Track A (Personal Quest):[/b]\n%s\n\n" % world.track_a_personal_quest
+	story_content += "[b]Track B (Disruptor):[/b]\n%s\n\n" % world.track_b_disruptor
 	story_content += "[b]Plot Summary:[/b]\n%s\n\n" % world.plot_summary
 	
-	story_content += "[color=#ffcc00][b]--- 3-Act Structure ---[/b][/color]\n"
-	story_content += "[b]Inciting Incident:[/b]\n%s\n\n" % world.inciting_incident
+	story_content += "[color=#ffcc00][b]--- Narrative Structure ---[/b][/color]\n"
 	
-	story_content += "[b]Rising Action:[/b]\n"
-	if world.rising_action.is_empty():
+	story_content += "[b]Intersection Events:[/b]\n"
+	if world.intersection_events.is_empty():
 		story_content += "- None defined.\n"
 	else:
-		for ra in world.rising_action:
+		for ra in world.intersection_events:
 			story_content += "- %s\n" % ra
 	
-	story_content += "\n[b]Climax:[/b]\n%s\n\n" % world.climax
+	story_content += "\n[b]Convergence Point:[/b]\n%s\n\n" % world.convergence_point
 	story_content += "[b]Resolution:[/b]\n%s" % world.resolution
 	story_root.set_metadata(0, story_content)
 	
@@ -71,7 +71,8 @@ func _populate_tree():
 		z_content += "[b]Type:[/b] %s\n\n" % type_str
 		z_content += "[b]Description:[/b]\n%s\n\n" % z.description
 		z_content += "[b]Narrative Purpose:[/b]\n%s\n\n" % z.narrative_purpose
-		z_content += "[b]Gate / Obstacle:[/b]\n%s\n\n" % z.gate_obstacle
+		z_content += "[b]Apex Objective:[/b]\n%s\n\n" % z.apex_objective
+		z_content += "[b]Validation Token:[/b]\n%s\n\n" % z.validation_token
 		
 		z_content += "[color=#ffcc00][b]Landmarks:[/b][/color]\n"
 		if z.landmarks.is_empty():
