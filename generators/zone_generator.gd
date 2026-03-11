@@ -13,10 +13,12 @@ var current_zone_data: ZoneGenerationData
 
 var pending_tiles: Array = []
 var pending_buildings: Array = []
+var pending_npcs: Array[NpcData] = []
 
 var generated_images: Dictionary = {} # String ID -> Image
 var current_tile_id: String = ""
 var current_building_id: String = ""
+var current_npc: NpcData = null
 
 func _ready():
 	_setup_clients()
@@ -65,17 +67,26 @@ func generate_zone(region: RegionData):
 					"required": ["id", "name", "is_solid", "is_encounter_tile", "image_prompt"]
 				}
 			},
-			"npc_placements": {
+			"npcs": {
 				"type": "ARRAY",
+				"description": "List of NPCs standing outside in this zone.",
 				"items": {
 					"type": "OBJECT",
 					"properties": {
 						"id": {"type": "STRING"},
-						"x": {"type": "INTEGER"},
-						"y": {"type": "INTEGER"},
-						"sprite_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art trainer sprite. There must be a clear distinction between the foreground character and the background, and the foreground character must have a black outline."}
+						"name": {"type": "STRING"},
+						"description": {"type": "STRING", "description": "Visual and narrative description of this NPC."},
+						"dialog": {"type": "STRING", "description": "What they say when spoken to."},
+						"goals": {"type": "STRING", "description": "What this NPC hopes to achieve or what their motivation is."},
+						"relationships": {"type": "STRING", "description": "Their relationship to other characters, factions, or the world."},
+						"story_relevance": {"type": "STRING", "description": "How they connect to the main plot or the current zone's narrative."},
+						"x": {"type": "INTEGER", "description": "Grid X coordinate"},
+						"y": {"type": "INTEGER", "description": "Grid Y coordinate"},
+						"movement_type": {"type": "STRING", "description": "Allowed: 'static', 'wander', 'spin'"},
+						"wander_radius": {"type": "INTEGER", "description": "How far they wander from start point if movement_type is wander"},
+						"sprite_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art trainer sprite. Ensure clear distinction between foreground character and background, character must have black outline."}
 					},
-					"required": ["id", "x", "y", "sprite_prompt"]
+					"required": ["id", "name", "description", "dialog", "goals", "relationships", "story_relevance", "x", "y", "movement_type", "wander_radius", "sprite_prompt"]
 				}
 			},
 			"buildings": {
@@ -91,9 +102,31 @@ func generate_zone(region: RegionData):
 						"grid_x": {"type": "INTEGER", "description": "Top-left X coordinate of the building's footprint on the grid"},
 						"grid_y": {"type": "INTEGER", "description": "Top-left Y coordinate of the building's footprint on the grid"},
 						"entrance_dir": {"type": "STRING", "description": "Which side is the door on? MUST be 'bottom' (south-facing) for all buildings."},
-						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade. The building MUST be drawn from a front-facing perspective where the entrance is clearly visible on the south/bottom wall."}
+						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade. The building MUST be drawn from a front-facing perspective where the entrance is clearly visible on the south/bottom wall."},
+						"npcs": {
+							"type": "ARRAY",
+							"description": "List of NPCs inside this building (e.g., receptionists, shopkeepers, residents).",
+							"items": {
+								"type": "OBJECT",
+								"properties": {
+									"id": {"type": "STRING"},
+									"name": {"type": "STRING"},
+									"description": {"type": "STRING", "description": "Visual and narrative description of this NPC."},
+									"dialog": {"type": "STRING", "description": "What they say when spoken to."},
+									"goals": {"type": "STRING", "description": "What this NPC hopes to achieve or what their motivation is."},
+									"relationships": {"type": "STRING", "description": "Their relationship to other characters, factions, or the world."},
+									"story_relevance": {"type": "STRING", "description": "How they connect to the main plot or the current zone's narrative."},
+									"x": {"type": "INTEGER", "description": "Relative interior X coordinate (rough estimate)"},
+									"y": {"type": "INTEGER", "description": "Relative interior Y coordinate (rough estimate)"},
+									"movement_type": {"type": "STRING", "description": "Allowed: 'static', 'wander', 'spin'"},
+									"wander_radius": {"type": "INTEGER"},
+									"sprite_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art trainer sprite. Character must have black outline."}
+								},
+								"required": ["id", "name", "description", "dialog", "goals", "relationships", "story_relevance", "x", "y", "movement_type", "wander_radius", "sprite_prompt"]
+							}
+						}
 					},
-					"required": ["id", "name", "width_tiles", "height_tiles", "grid_x", "grid_y", "entrance_dir", "image_prompt"]
+					"required": ["id", "name", "width_tiles", "height_tiles", "grid_x", "grid_y", "entrance_dir", "image_prompt", "npcs"]
 				}
 			},
 			"transitions": {
@@ -110,18 +143,31 @@ func generate_zone(region: RegionData):
 				}
 			}
 		},
-		"required": ["grid", "tile_types", "npc_placements", "transitions"]
+		"required": ["grid", "tile_types", "npcs", "transitions"]
 	}
 	
 	var system_prompt = "You are a level designer algorithm. Generate the JSON blueprint for a 2D RPG zone."
 	var full_prompt = system_prompt + "\n\nZone Name: %s\nZone Type (0=Town,1=Route,2=Dungeon): %d\nDescription: %s\n" % [region.name, region.zone_type, region.description]
+	
+	var world = GameManager.current_world
+	if world:
+		full_prompt += "\n--- WORLD CONTEXT ---\n"
+		full_prompt += "User Prompt Theme: " + world.theme_prompt + "\n"
+		full_prompt += "World Premise: " + world.description + "\n"
+		full_prompt += "Plot Summary: " + world.plot_summary + "\n"
+		
+		full_prompt += "Major Characters in the World:\n"
+		for c in world.major_characters:
+			full_prompt += "- " + c.name + " (" + c.role + "): " + c.motivation + "\n"
+		full_prompt += "---------------------\n\n"
 	
 	if region.connected_regions.size() > 0:
 		full_prompt += "This zone connects to the following region IDs: " + ", ".join(region.connected_regions) + ".\n"
 		full_prompt += "You MUST place at least one exit/transition in the 'transitions' array pointing to each of these connected region IDs, placed logically at the edges of the map or at paths.\n"
 		
 	full_prompt += "Make sure the walkable ground tile is '0'.\n"
-	full_prompt += "GLOBAL RULE - Organic Tile Clustering: You MUST group similar tiles together. Water should form continuous ponds, trees should form thick groves, and tall grass should generate in large contiguous patches. Strictly avoid 'checkerboard' or noisy, randomized individual tile placements.\n\n"
+	full_prompt += "GLOBAL RULE - Organic Tile Clustering: You MUST group similar tiles together. Water should form continuous ponds, trees should form thick groves, and tall grass should generate in large contiguous patches. Strictly avoid 'checkerboard' or noisy, randomized individual tile placements.\n"
+	full_prompt += "GLOBAL RULE - Reachability: Every single walkable area, building entrance, NPC, and transition MUST be fully accessible to the player. Do NOT create solid walls (trees, rocks, etc.) that completely block off sections of the map, trap the player, or prevent them from reaching exits and points of interest. Furthermore, buildings MUST NEVER be placed on top of or clipping into solid tiles (like trees, mountains, or fences); their footprints and entrances must be completely sitting on walkable paths or clear ground.\n\n"
 	
 	if region.zone_type == 0:
 		full_prompt += "TOWN DESIGN (Zone Type 0):\n"
@@ -142,6 +188,12 @@ func generate_zone(region: RegionData):
 		full_prompt += "- Structure: Create a maze-like layout using claustrophobic borders (cave walls or dense thickets).\n"
 		full_prompt += "- Exploration: Build a main critical path that leads to the transitions, but include 2 to 3 deliberate dead-end branches designed for NPC placements or future loot.\n"
 		full_prompt += "- Hostile Ground: The majority of the walkable floor should be flagged as is_encounter_tile = true.\n"
+		
+	full_prompt += "\nNPC GENERATION RULES:\n"
+	full_prompt += "- Populate the zone's 'npcs' array with characters relevant to the narrative and location.\n"
+	full_prompt += "- Populate building 'npcs' arrays with specific indoor characters like Nurse Joy in PokeCenters or clerks in PokeMarts.\n"
+	full_prompt += "- CACHING RULE: If an NPC is a recurring character (like Nurse Joy) or a Major Character explicitly listed in the World Context, you MUST use their EXACT identical 'name'. We use this to cache their sprite between zones. Do not invent new names for them.\n"
+	full_prompt += "- Ensure each NPC's 'dialog' reflects the current narrative state, hints at the Apex Objective, or provides lore.\n"
 	
 	llm_client.generate_json(full_prompt, schema)
 
@@ -156,7 +208,10 @@ func _on_llm_completed(data: Dictionary):
 		if t_id != "":
 			current_zone_data.tile_dictionary[t_id] = t
 			
-	current_zone_data.npc_placements = data.get("npc_placements", [])
+	var parsed_npcs = _parse_npcs(data.get("npcs", []))
+	for n in parsed_npcs:
+		current_zone_data.npcs.append(n)
+		
 	current_zone_data.transitions = data.get("transitions", [])
 	
 	var b_list: Array[BuildingData] = []
@@ -172,6 +227,10 @@ func _on_llm_completed(data: Dictionary):
 		b.image_prompt = bd.get("image_prompt", "")
 		b.interior_zone_id = "interior_" + current_zone_data.zone_id + "_" + b.id
 		
+		var b_npcs = _parse_npcs(bd.get("npcs", []))
+		for n in b_npcs:
+			b.npcs.append(n)
+			
 		b_list.append(b)
 	current_zone_data.buildings = b_list
 	
@@ -181,14 +240,40 @@ func _on_llm_completed(data: Dictionary):
 	for b in current_zone_data.buildings:
 		pending_buildings.append(b.id)
 		
+	pending_npcs.clear()
+	pending_npcs.append_array(current_zone_data.npcs)
+	for b in current_zone_data.buildings:
+		pending_npcs.append_array(b.npcs)
+		
 	generated_images.clear()
 	
 	if pending_tiles.size() > 0:
 		_process_next_tile()
 	elif pending_buildings.size() > 0:
 		_process_next_building()
+	elif pending_npcs.size() > 0:
+		_process_next_npc()
 	else:
 		_stitch_atlas()
+
+func _parse_npcs(raw_array: Array) -> Array[NpcData]:
+	var result: Array[NpcData] = []
+	for n_dict in raw_array:
+		var npc = NpcData.new()
+		npc.id = n_dict.get("id", str(randi()))
+		npc.name = n_dict.get("name", "Unknown NPC")
+		npc.description = n_dict.get("description", "")
+		npc.dialog = n_dict.get("dialog", "Hello.")
+		npc.goals = n_dict.get("goals", "")
+		npc.relationships = n_dict.get("relationships", "")
+		npc.story_relevance = n_dict.get("story_relevance", "")
+		npc.x = n_dict.get("x", 0)
+		npc.y = n_dict.get("y", 0)
+		npc.movement_type = n_dict.get("movement_type", "static")
+		npc.wander_radius = n_dict.get("wander_radius", 0)
+		npc.image_prompt = n_dict.get("sprite_prompt", "pixel art character")
+		result.append(npc)
+	return result
 
 func _process_next_tile():
 	if pending_tiles.is_empty():
@@ -205,7 +290,7 @@ func _process_next_tile():
 
 func _process_next_building():
 	if pending_buildings.is_empty():
-		_stitch_atlas()
+		_process_next_npc()
 		return
 		
 	current_building_id = pending_buildings.pop_front()
@@ -236,6 +321,27 @@ func _process_next_building():
 		current_building_id = ""
 		_process_next_building()
 
+func _process_next_npc():
+	if pending_npcs.is_empty():
+		_stitch_atlas()
+		return
+		
+	current_npc = pending_npcs.pop_front()
+	
+	# Check if we already generated a sprite for this character in this world
+	if GameManager.current_world:
+		if AssetManager.has_npc_image(GameManager.current_world.id, current_npc.name):
+			progress_update.emit("Found cached sprite for: " + current_npc.name)
+			current_npc.image_texture = AssetManager.load_npc_image(GameManager.current_world.id, current_npc.name)
+			current_npc = null
+			_process_next_npc()
+			return
+	
+	var prompt = current_npc.image_prompt + " 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The character has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
+	progress_update.emit("Generating NPC sprite: " + current_npc.name)
+	
+	image_client.generate_image(prompt, 512, 512)
+
 func _on_image_completed(texture: ImageTexture):
 	if current_tile_id != "":
 		generated_images[current_tile_id] = texture.get_image()
@@ -248,6 +354,10 @@ func _on_image_completed(texture: ImageTexture):
 				break
 		current_building_id = ""
 		_process_next_building()
+	elif current_npc != null:
+		current_npc.image_texture = texture
+		current_npc = null
+		_process_next_npc()
 
 func _stitch_atlas():
 	progress_update.emit("Stitching tile atlas...")

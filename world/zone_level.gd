@@ -13,7 +13,13 @@ var generator: ZoneGenerator
 var encounter_coords: Array[Vector2i] = []
 var current_region_data: RegionData
 
+var dialogue_overlay_scene = preload("res://ui/dialogue_overlay.tscn")
+var dialogue_overlay
+
 func _ready():
+	dialogue_overlay = dialogue_overlay_scene.instantiate()
+	$CanvasLayer.add_child(dialogue_overlay)
+	
 	player.player_stepped.connect(_on_player_stepped)
 	pokemon_btn.pressed.connect(_on_pokemon_btn_pressed)
 	_check_player_sprite()
@@ -202,7 +208,51 @@ func _build_scene(data: ZoneGenerationData):
 		var scale_factor = 64.0 / float(tex.get_width())
 		s.scale = Vector2(scale_factor, scale_factor)
 
+	var npc_scene = load("res://world/npc.tscn")
+	if npc_scene:
+		# Draw exterior NPCs
+		for npc_data in data.npcs:
+			var npc_instance = npc_scene.instantiate()
+			npc_instance.global_position = Vector2(npc_data.x * 64 + 32, npc_data.y * 64 + 32)
+			add_child(npc_instance)
+			npc_instance.setup(npc_data)
+			npc_instance.npc_clicked.connect(_on_npc_clicked)
+			
+		# Make a best-effort attempt to draw interior NPCs if this region is an interior
+		if current_region_data and current_region_data.connected_regions.size() > 0:
+			var parent_region_id = current_region_data.connected_regions[0]
+			var parent_zone = AssetManager.load_zone_data(parent_region_id, GameManager.current_world.id)
+			if parent_zone:
+				for b in parent_zone.buildings:
+					if b.interior_zone_id == current_region_data.id:
+						for npc_data in b.npcs:
+							var npc_instance = npc_scene.instantiate()
+							# For interiors, the generated grid is likely a fixed size square (e.g. 15x15)
+							# Let's loosely center them based on their rough interior X/Y coords vs the room size.
+							# Or just use the raw coordinates assuming the AI built the room around them.
+							npc_instance.global_position = Vector2(npc_data.x * 64 + 32, npc_data.y * 64 + 32)
+							add_child(npc_instance)
+							npc_instance.setup(npc_data)
+							npc_instance.npc_clicked.connect(_on_npc_clicked)
+						break
+	
 	_create_world_bounds(grid[0].size(), grid.size())
+
+func _on_npc_clicked(npc: NPC):
+	if dialogue_overlay.visible: return # Already talking
+	
+	# Check distance to player
+	var dist = player.global_position.distance_to(npc.global_position)
+	if dist > 100.0:
+		return # Too far away to talk
+	
+	npc.is_talking = true
+	var greeting = "Hello! My name is " + npc.data.name + "."
+	dialogue_overlay.show_dialogue(greeting)
+	
+	dialogue_overlay.dialogue_finished.connect(func():
+		npc.is_talking = false
+	, CONNECT_ONE_SHOT)
 
 func _create_world_bounds(width: int, height: int):
 	var static_body = StaticBody2D.new()

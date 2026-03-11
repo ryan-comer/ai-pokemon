@@ -101,6 +101,30 @@ func _populate_tree():
 					z_content += "- %s ([color=#aaaaaa]%s[/color])\n" % [p.name, types]
 				else:
 					z_content += "- Unknown Pokemon ID: %s\n" % enc_id
+					
+		var zone_data = AssetManager.load_zone_data(z.id, world.id)
+		if zone_data:
+			z_content += "\n[color=#ffaa00][b]NPCs (Exterior):[/b][/color]\n"
+			if zone_data.npcs.is_empty():
+				z_content += "- None\n"
+			else:
+				for npc in zone_data.npcs:
+					z_content += "- [b]%s[/b] (%s): \"%s\"\n" % [npc.name, npc.movement_type, npc.dialog]
+					z_content += "  - [i]Goals:[/i] %s\n" % npc.goals
+					z_content += "  - [i]Relationships:[/i] %s\n" % npc.relationships
+					z_content += "  - [i]Relevance:[/i] %s\n" % npc.story_relevance
+					
+			z_content += "\n[color=#ffaa00][b]Buildings & Interiors:[/b][/color]\n"
+			if zone_data.buildings.is_empty():
+				z_content += "- None\n"
+			else:
+				for b in zone_data.buildings:
+					z_content += "- [b]%s[/b] (%dx%d)\n" % [b.name, b.width_tiles, b.height_tiles]
+					for npc in b.npcs:
+						z_content += "  - [b]NPC:[/b] %s: \"%s\"\n" % [npc.name, npc.dialog]
+						z_content += "    - [i]Goals:[/i] %s\n" % npc.goals
+						z_content += "    - [i]Relationships:[/i] %s\n" % npc.relationships
+						z_content += "    - [i]Relevance:[/i] %s\n" % npc.story_relevance
 		
 		zone_item.set_metadata(0, z_content)
 

@@ -361,6 +361,22 @@ func save_zone_data(zone: ZoneGenerationData, world_id: String) -> void:
 			if err == OK:
 				dict["buildings"][i]["image_path"] = img_path
 				
+		for j in range(b.npcs.size()):
+			var npc = b.npcs[j]
+			if npc.image_texture:
+				var img_path = get_npc_image_path(world_id, npc.name)
+				var err = npc.image_texture.get_image().save_png(img_path)
+				if err == OK:
+					dict["buildings"][i]["npcs"][j]["image_path"] = img_path
+					
+	for i in range(zone.npcs.size()):
+		var npc = zone.npcs[i]
+		if npc.image_texture:
+			var img_path = get_npc_image_path(world_id, npc.name)
+			var err = npc.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["npcs"][i]["image_path"] = img_path
+				
 	if zone.atlas_texture:
 		var img_path = ATLAS_DIR + "world_" + world_id + "_zone_" + zone.zone_id + "_atlas.png"
 		var err = zone.atlas_texture.get_image().save_png(img_path)
@@ -391,7 +407,33 @@ func load_zone_data(zone_id: String, world_id: String) -> ZoneGenerationData:
 		z.zone_id = data.get("zone_id", "")
 		z.tile_dictionary = data.get("tile_dictionary", {})
 		z.grid = data.get("grid", [])
-		z.npc_placements = data.get("npc_placements", [])
+		
+		var parsed_npcs: Array[NpcData] = []
+		for n_dict in data.get("npcs", []):
+			var n = NpcData.new()
+			n.id = n_dict.get("id", "")
+			n.name = n_dict.get("name", "")
+			n.description = n_dict.get("description", "")
+			n.dialog = n_dict.get("dialog", "")
+			n.goals = n_dict.get("goals", "")
+			n.relationships = n_dict.get("relationships", "")
+			n.story_relevance = n_dict.get("story_relevance", "")
+			n.movement_type = n_dict.get("movement_type", "static")
+			n.wander_radius = n_dict.get("wander_radius", 0)
+			n.x = n_dict.get("x", 0)
+			n.y = n_dict.get("y", 0)
+			n.image_prompt = n_dict.get("image_prompt", "")
+			
+			if n_dict.has("image_path"):
+				var img_path = n_dict["image_path"]
+				if FileAccess.file_exists(img_path):
+					var img = Image.new()
+					if img.load(img_path) == OK:
+						n.image_texture = ImageTexture.create_from_image(img)
+						
+			parsed_npcs.append(n)
+		z.npcs = parsed_npcs
+		
 		z.transitions = data.get("transitions", [])
 		
 		var b_list: Array[BuildingData] = []
@@ -406,6 +448,32 @@ func load_zone_data(zone_id: String, world_id: String) -> ZoneGenerationData:
 			b.entrance_dir = bd.get("entrance_dir", "bottom")
 			b.image_prompt = bd.get("image_prompt", "")
 			b.interior_zone_id = bd.get("interior_zone_id", "")
+			
+			var b_npcs: Array[NpcData] = []
+			for n_dict in bd.get("npcs", []):
+				var n = NpcData.new()
+				n.id = n_dict.get("id", "")
+				n.name = n_dict.get("name", "")
+				n.description = n_dict.get("description", "")
+				n.dialog = n_dict.get("dialog", "")
+				n.goals = n_dict.get("goals", "")
+				n.relationships = n_dict.get("relationships", "")
+				n.story_relevance = n_dict.get("story_relevance", "")
+				n.movement_type = n_dict.get("movement_type", "static")
+				n.wander_radius = n_dict.get("wander_radius", 0)
+				n.x = n_dict.get("x", 0)
+				n.y = n_dict.get("y", 0)
+				n.image_prompt = n_dict.get("image_prompt", "")
+				
+				if n_dict.has("image_path"):
+					var img_path = n_dict["image_path"]
+					if FileAccess.file_exists(img_path):
+						var img = Image.new()
+						if img.load(img_path) == OK:
+							n.image_texture = ImageTexture.create_from_image(img)
+							
+				b_npcs.append(n)
+			b.npcs = b_npcs
 			
 			if bd.has("image_path"):
 				var img_path = bd["image_path"]
@@ -425,4 +493,19 @@ func load_zone_data(zone_id: String, world_id: String) -> ZoneGenerationData:
 					
 		return z
 		
+	return null
+
+func get_npc_image_path(world_id: String, npc_name: String) -> String:
+	var safe_name = npc_name.to_lower().replace(" ", "_").replace("'", "").replace("\"", "").replace("/", "")
+	return IMAGE_DIR + "world_" + world_id + "_npc_cache_" + safe_name + ".png"
+
+func has_npc_image(world_id: String, npc_name: String) -> bool:
+	return FileAccess.file_exists(get_npc_image_path(world_id, npc_name))
+
+func load_npc_image(world_id: String, npc_name: String) -> ImageTexture:
+	var path = get_npc_image_path(world_id, npc_name)
+	if FileAccess.file_exists(path):
+		var img = Image.new()
+		if img.load(path) == OK:
+			return ImageTexture.create_from_image(img)
 	return null

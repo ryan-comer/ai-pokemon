@@ -11,8 +11,13 @@ extends Resource
 @export var image_prompt: String = ""
 @export var interior_zone_id: String = ""
 @export var image_texture: ImageTexture
+@export var npcs: Array[NpcData] = []
 
 func to_dict() -> Dictionary:
+	var n_dicts = []
+	for n in npcs:
+		n_dicts.append(n.to_dict())
+
 	return {
 		"id": id,
 		"name": name,
@@ -22,5 +27,6 @@ func to_dict() -> Dictionary:
 		"grid_y": grid_y,
 		"entrance_dir": entrance_dir,
 		"image_prompt": image_prompt,
-		"interior_zone_id": interior_zone_id
+		"interior_zone_id": interior_zone_id,
+		"npcs": n_dicts
 	}
