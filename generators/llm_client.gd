@@ -3,13 +3,14 @@ extends Node
 
 signal generation_completed(response: Dictionary)
 signal generation_failed(error_message: String)
+signal chunk_received(chunk: String)
 
-enum Provider { GEMINI, LOCAL }
-@export var current_provider: Provider = Provider.GEMINI
+enum Purpose { GENERATION, GAME_LOGIC }
+
+@export var current_purpose: Purpose = Purpose.GENERATION
 
 @export var gemini_api_key: String = ""
-@export var local_endpoint_url: String = "http://localhost:11434/api/generate" # Default for Ollama
-@export var model_name: String = "gemini-2.5-flash" # or specific local model
+@export var model_name: String = "gemini-2.5-flash"
 
 var _http_client: HTTPClient
 var _is_requesting := false
@@ -18,12 +19,22 @@ var _request_url := ""
 var _request_headers := PackedStringArray()
 var _request_payload := ""
 var _request_sent := false
+var _stream_buffer := ""
+var _is_json_request := true
 
 func _ready():
 	_http_client = HTTPClient.new()
 	set_process(false)
 
 func generate_json(prompt: String, schema: Dictionary) -> void:
+	_is_json_request = true
+	_begin_request(prompt, schema)
+
+func generate_text(prompt: String) -> void:
+	_is_json_request = false
+	_begin_request(prompt, {})
+
+func _begin_request(prompt: String, schema: Dictionary) -> void:
 	if _is_requesting:
 		generation_failed.emit("Already requesting.")
 		return
@@ -31,84 +42,49 @@ func generate_json(prompt: String, schema: Dictionary) -> void:
 	_is_requesting = true
 	_request_sent = false
 	_response_body.clear()
+	_stream_buffer = ""
 	
 	if get_node_or_null("/root/SettingsManager"):
 		var key = SettingsManager.get_setting("api", "gemini_key", "")
 		if not key.is_empty():
 			gemini_api_key = key
 			
-		var model = SettingsManager.get_setting("api", "gemini_model", "")
-		if not model.is_empty():
-			model_name = model
+		var prefix = "gen" if current_purpose == Purpose.GENERATION else "logic"
+		
+		var m_name = SettingsManager.get_setting("api", prefix + "_model", "")
+		if not m_name.is_empty():
+			model_name = m_name
 	
 	print("\n[LLMClient] =========================================")
-	print("[LLMClient] Starting JSON generation request...")
+	print("[LLMClient] Starting generation request...")
 	print("[LLMClient] Model: ", model_name)
+	print("[LLMClient] Mode: ", "JSON" if _is_json_request else "TEXT")
 	
-	var host = ""
+	var host = "generativelanguage.googleapis.com"
 	var port = 443
 	var use_tls = true
-	_request_url = ""
 	
-	if current_provider == Provider.GEMINI:
-		if gemini_api_key.is_empty():
-			generation_failed.emit("Gemini API key is missing.")
-			_is_requesting = false
-			return
-			
-		host = "generativelanguage.googleapis.com"
-		port = 443
-		_request_url = "/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s" % [model_name, gemini_api_key]
+	if gemini_api_key.is_empty():
+		generation_failed.emit("Gemini API key is missing.")
+		_is_requesting = false
+		return
 		
-		# Wrap schema in Gemini response_schema format
-		var payload = {
-			"contents": [{
-				"parts": [{"text": prompt}]
-			}],
-			"generationConfig": {
-				"response_mime_type": "application/json",
-				"response_schema": schema
-			}
+	_request_url = "/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s" % [model_name, gemini_api_key]
+	
+	var payload = {
+		"contents": [{
+			"parts": [{"text": prompt}]
+		}]
+	}
+	
+	if _is_json_request:
+		payload["generationConfig"] = {
+			"response_mime_type": "application/json",
+			"response_schema": schema
 		}
-		_request_headers = PackedStringArray(["Content-Type: application/json"])
-		_request_payload = JSON.stringify(payload)
-	else:
-		# Local example (e.g., Ollama or standard OpenAI compatible API)
-		if local_endpoint_url.begins_with("https://"):
-			use_tls = true
-			var remainder = local_endpoint_url.substr(8)
-			var slash_idx = remainder.find("/")
-			var host_port = remainder.substr(0, slash_idx) if slash_idx != -1 else remainder
-			_request_url = remainder.substr(slash_idx) if slash_idx != -1 else "/"
-			if ":" in host_port:
-				var parts = host_port.split(":")
-				host = parts[0]
-				port = int(parts[1])
-			else:
-				host = host_port
-				port = 443
-		else:
-			use_tls = false
-			var remainder = local_endpoint_url.trim_prefix("http://")
-			var slash_idx = remainder.find("/")
-			var host_port = remainder.substr(0, slash_idx) if slash_idx != -1 else remainder
-			_request_url = remainder.substr(slash_idx) if slash_idx != -1 else "/"
-			if ":" in host_port:
-				var parts = host_port.split(":")
-				host = parts[0]
-				port = int(parts[1])
-			else:
-				host = host_port
-				port = 80
-				
-		var payload = {
-			"model": model_name,
-			"prompt": prompt,
-			"stream": true,
-			"format": "json" # Many local models support this
-		}
-		_request_headers = PackedStringArray(["Content-Type: application/json"])
-		_request_payload = JSON.stringify(payload)
+		
+	_request_headers = PackedStringArray(["Content-Type: application/json"])
+	_request_payload = JSON.stringify(payload)
 
 	print("[LLMClient] Connecting to Host: ", host, ":", port)
 	var tls_opts = TLSOptions.client() if use_tls else null
@@ -161,6 +137,32 @@ func _process(_delta):
 			var text = chunk.get_string_from_utf8()
 			# Print the live text stream as requested
 			print(text)
+			_stream_buffer += text
+			_process_stream_buffer()
+
+func _process_stream_buffer():
+	var lines = _stream_buffer.split("\n")
+	_stream_buffer = lines[lines.size() - 1]
+	
+	for i in range(lines.size() - 1):
+		var line = lines[i].strip_edges()
+		if line.is_empty():
+			continue
+			
+		var parsed_text = ""
+		if line.begins_with("data: "):
+			var json_str = line.substr(6)
+			if json_str == '""' or json_str == "null": continue
+			var json = JSON.new()
+			if json.parse(json_str) == OK:
+				var d = json.data
+				if typeof(d) == TYPE_DICTIONARY and d.has("candidates") and d.candidates.size() > 0:
+					var cand = d.candidates[0]
+					if cand.has("content") and cand.content.has("parts") and cand.content.parts.size() > 0:
+						parsed_text = str(cand.content.parts[0].get("text", ""))
+					
+		if parsed_text != "":
+			chunk_received.emit(parsed_text)
 
 func _finish_request(success: bool):
 	_is_requesting = false
@@ -174,43 +176,38 @@ func _finish_request(success: bool):
 	var response_text = _response_body.get_string_from_utf8()
 	var output_text = ""
 	
-	if current_provider == Provider.GEMINI:
-		if "data: " in response_text: # Streamed SSE chunks
-			var lines = response_text.split("\n")
-			for line in lines:
-				if line.begins_with("data: "):
-					var json_str = line.substr(6)
-					var json = JSON.new()
-					if json.parse(json_str) == OK:
-						var d = json.data
-						if typeof(d) == TYPE_DICTIONARY and d.has("candidates") and d.candidates.size() > 0:
-							var cand = d.candidates[0]
-							if cand.has("content") and cand.content.has("parts") and cand.content.parts.size() > 0:
-								output_text += cand.content.parts[0].text
-		else: # Fallback to blocking response or API Error
-			var json = JSON.new()
-			if json.parse(response_text) == OK:
-				var d = json.data
-				if typeof(d) == TYPE_DICTIONARY and d.has("candidates") and d.candidates.size() > 0:
-					output_text = d.candidates[0].content.parts[0].text
-				elif typeof(d) == TYPE_DICTIONARY and d.has("error"):
-					var msg = str(d.error.get("message", "Unknown"))
-					print("[LLMClient] Gemini API Error: ", msg)
-					generation_failed.emit("API Error: " + msg)
-					return
-	else:
-		# Local Stream expected as NDJSON (Newline Delimited JSON)
+	if "data: " in response_text: # Streamed SSE chunks
 		var lines = response_text.split("\n")
 		for line in lines:
-			line = line.strip_edges()
-			if not line.is_empty():
+			if line.begins_with("data: "):
+				var json_str = line.substr(6)
 				var json = JSON.new()
-				if json.parse(line) == OK:
-					if typeof(json.data) == TYPE_DICTIONARY and json.data.has("response"):
-						output_text += str(json.data.response)
+				if json.parse(json_str) == OK:
+					var d = json.data
+					if typeof(d) == TYPE_DICTIONARY and d.has("candidates") and d.candidates.size() > 0:
+						var cand = d.candidates[0]
+						if cand.has("content") and cand.content.has("parts") and cand.content.parts.size() > 0:
+							output_text += cand.content.parts[0].text
+	else: # Fallback to blocking response or API Error
+		var json = JSON.new()
+		if json.parse(response_text) == OK:
+			var d = json.data
+			if typeof(d) == TYPE_DICTIONARY and d.has("candidates") and d.candidates.size() > 0:
+				output_text = d.candidates[0].content.parts[0].text
+			elif typeof(d) == TYPE_DICTIONARY and d.has("error"):
+				var msg = str(d.error.get("message", "Unknown"))
+				print("[LLMClient] Gemini API Error: ", msg)
+				generation_failed.emit("API Error: " + msg)
+				return
 	
 	# Save debug output to disk
-	_save_debug_output(output_text, current_provider)
+	_save_debug_output(output_text)
+	
+	if not _is_json_request:
+		print("[LLMClient] Successfully finished streaming text target.")
+		print("[LLMClient] =========================================\n")
+		generation_completed.emit({"text": output_text})
+		return
 	
 	var final_json = JSON.new()
 	if final_json.parse(output_text) == OK:
@@ -222,14 +219,13 @@ func _finish_request(success: bool):
 		print("Reconstructed string was: ", output_text)
 		generation_failed.emit("Failed to parse the final JSON object.")
 
-func _save_debug_output(text: String, provider: Provider):
+func _save_debug_output(text: String):
 	var dir = DirAccess.open("user://")
 	if not dir.dir_exists("debug"):
 		dir.make_dir("debug")
 		
 	var timestamp = Time.get_datetime_string_from_system().validate_node_name()
-	var prov_str = "gemini" if provider == Provider.GEMINI else "local"
-	var filename = "user://debug/llm_output_%s_%s.json" % [prov_str, timestamp]
+	var filename = "user://debug/llm_output_gemini_%s.json" % timestamp
 	
 	var file = FileAccess.open(filename, FileAccess.WRITE)
 	if file:

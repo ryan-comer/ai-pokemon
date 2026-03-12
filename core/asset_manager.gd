@@ -308,6 +308,16 @@ func load_player_data(save_id: String) -> PlayerSaveData:
 		save_data.last_pos_x = float(data.get("last_pos_x", 0.0))
 		save_data.last_pos_y = float(data.get("last_pos_y", 0.0))
 		
+		# Load quests safely
+		if data.has("active_quests") and typeof(data["active_quests"]) == TYPE_ARRAY:
+			save_data.active_quests = data["active_quests"].duplicate(true)
+			
+		if data.has("completed_quests") and typeof(data["completed_quests"]) == TYPE_ARRAY:
+			save_data.completed_quests = data["completed_quests"].duplicate(true)
+			
+		if data.has("dynamic_state") and typeof(data["dynamic_state"]) == TYPE_DICTIONARY:
+			save_data.dynamic_state = data["dynamic_state"].duplicate(true)
+		
 		var party_ids: Array[String] = []
 		for pid in data.get("party_pokemon_ids", []):
 			party_ids.append(str(pid))

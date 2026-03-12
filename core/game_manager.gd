@@ -4,6 +4,7 @@ signal play_state_changed(is_playing: bool)
 signal current_region_changed(region: RegionData)
 
 var is_playing: bool = false
+var is_in_dialogue: bool = false
 var current_world: GameWorldData
 var current_save: PlayerSaveData
 var current_region: RegionData

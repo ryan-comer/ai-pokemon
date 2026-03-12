@@ -89,10 +89,7 @@ func _on_create_pressed():
 		_go_to_game()
 
 func _go_to_game():
-	if GameManager.current_save and GameManager.current_save.party_pokemon_ids.is_empty():
-		get_tree().change_scene_to_file("res://ui/starter_selection.tscn")
-	else:
-		get_tree().change_scene_to_file("res://world/zone_level.tscn")
+	get_tree().change_scene_to_file("res://world/zone_level.tscn")
 
 func _on_back_pressed():
 	GameManager.current_world = null

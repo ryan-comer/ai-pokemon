@@ -16,17 +16,76 @@ var current_region_data: RegionData
 var dialogue_overlay_scene = preload("res://ui/dialogue_overlay.tscn")
 var dialogue_overlay
 
+var quest_log_scene = preload("res://ui/quest_log.tscn")
+var quest_log
+
+var in_game_menu_scene = preload("res://ui/in_game_menu.tscn")
+var in_game_menu
+
 func _ready():
 	dialogue_overlay = dialogue_overlay_scene.instantiate()
 	$CanvasLayer.add_child(dialogue_overlay)
 	
+	quest_log = quest_log_scene.instantiate()
+	$CanvasLayer.add_child(quest_log)
+	
+	in_game_menu = in_game_menu_scene.instantiate()
+	$CanvasLayer.add_child(in_game_menu)
+	in_game_menu.save_requested.connect(_on_save_requested)
+	
 	player.player_stepped.connect(_on_player_stepped)
 	pokemon_btn.pressed.connect(_on_pokemon_btn_pressed)
+	
+	var quest_btn = $CanvasLayer/HUD/QuestBtn
+	if quest_btn: quest_btn.pressed.connect(_on_quest_btn_pressed)
+	
+	var menu_btn = $CanvasLayer/HUD/MenuBtn
+	if menu_btn: menu_btn.pressed.connect(_on_menu_btn_pressed)
+	
 	_check_player_sprite()
 	
+	EventBus.on_quests_updated.connect(_on_quests_updated)
+	EventBus.on_world_action.connect(_on_world_action)
+
+func _on_quests_updated():
+	pass # Quest log UI refreshes itself via its own connection
+
+func _on_world_action(action_type: String, params: Dictionary):
+	print("[ZoneLevel] Received world action: ", action_type)
+	match action_type:
+		"show_starter_selection":
+			var starter_scene = preload("res://ui/starter_selection.tscn")
+			var starter_overlay = starter_scene.instantiate()
+			$CanvasLayer.add_child(starter_overlay)
+		_:
+			print("[ZoneLevel] Unknown action type: ", action_type)
+
 func _on_pokemon_btn_pressed():
 	party_viewer.setup_party()
 	party_viewer.show()
+
+func _on_quest_btn_pressed():
+	if not quest_log.visible:
+		quest_log.open_log()
+	else:
+		quest_log.hide()
+
+func _on_menu_btn_pressed():
+	if not in_game_menu.visible:
+		in_game_menu.open_menu()
+	else:
+		in_game_menu.close_menu()
+
+func _unhandled_input(event):
+	if event.is_action_pressed("ui_cancel"):
+		if not in_game_menu.visible and not dialogue_overlay.visible and not quest_log.visible:
+			in_game_menu.open_menu()
+
+func _on_save_requested():
+	GameManager.current_save.last_pos_x = player.global_position.x
+	GameManager.current_save.last_pos_y = player.global_position.y
+	AssetManager.save_player_data(GameManager.current_save)
+	in_game_menu.show_save_success()
 
 func _check_player_sprite():
 	if GameManager.current_save and GameManager.current_save.image_texture == null:
@@ -78,33 +137,7 @@ func _check_and_load_zone():
 		loading_ui.hide()
 		_build_scene(zone_data)
 	else:
-		if current_region_data == null:
-			# Needs a region to generate anything
-			status_label.text = "Error: No region data found to generate zone from!"
-			return
-			
-		loading_ui.show()
-		status_label.text = "Initializing zone generation..."
-		
-		# Generate on the fly
-		generator = ZoneGenerator.new()
-		add_child(generator)
-		generator.progress_update.connect(_on_generation_progress)
-		generator.generation_complete.connect(_on_generation_complete)
-		generator.error_occurred.connect(_on_generation_error)
-		
-		generator.generate_zone(current_region_data)
-
-func _on_generation_progress(msg: String):
-	status_label.text = msg
-
-func _on_generation_error(msg: String):
-	status_label.text = "Error: " + msg
-
-func _on_generation_complete(zone_data: ZoneGenerationData):
-	generator.queue_free()
-	loading_ui.hide()
-	_build_scene(zone_data)
+		status_label.text = "Error: Pre-generated zone data missing for " + region_id
 
 func _build_scene(data: ZoneGenerationData):
 	print("Building Tilemap for Zone ", data.zone_id)
@@ -235,8 +268,19 @@ func _build_scene(data: ZoneGenerationData):
 							npc_instance.setup(npc_data)
 							npc_instance.npc_clicked.connect(_on_npc_clicked)
 						break
-	
+			
 	_create_world_bounds(grid[0].size(), grid.size())
+	
+	# Check for Intro Sequence
+	if GameManager.current_save.active_quests.is_empty() and GameManager.current_save.completed_quests.is_empty() and not GameManager.current_save.dynamic_state.has("intro_seen"):
+		var intro_scene = preload("res://ui/story_intro_overlay.tscn")
+		var intro_overlay = intro_scene.instantiate()
+		$CanvasLayer.add_child(intro_overlay)
+		intro_overlay.start_intro()
+		
+		# Mark as seen so we don't trigger it again even if quests are weird empty
+		GameManager.current_save.dynamic_state["intro_seen"] = true
+		AssetManager.save_player_data(GameManager.current_save)
 
 func _on_npc_clicked(npc: NPC):
 	if dialogue_overlay.visible: return # Already talking
@@ -247,8 +291,7 @@ func _on_npc_clicked(npc: NPC):
 		return # Too far away to talk
 	
 	npc.is_talking = true
-	var greeting = "Hello! My name is " + npc.data.name + "."
-	dialogue_overlay.show_dialogue(greeting)
+	dialogue_overlay.show_dialogue(npc.data)
 	
 	dialogue_overlay.dialogue_finished.connect(func():
 		npc.is_talking = false
@@ -422,25 +465,6 @@ func _instantiate_transition(t: Dictionary, prev_id: String, max_x: int, max_y: 
 func _on_building_entered(body: Node2D, b: BuildingData):
 	if body.name == "Player":
 		var target_zone_id = b.interior_zone_id
-		
-		# Ensure the region exists in the world data
-		var region_exists = false
-		for z in GameManager.current_world.zones:
-			if z.id == target_zone_id:
-				region_exists = true
-				break
-				
-		if not region_exists:
-			var interior = RegionData.new()
-			interior.id = target_zone_id
-			interior.name = b.name + " Interior"
-			interior.description = "The interior of " + b.name
-			interior.zone_type = 2 # Use 2 (Dungeon/POI)
-			interior.connected_regions.append(GameManager.current_save.current_region_id) # Link back to parent!
-			
-			GameManager.current_world.zones.append(interior)
-			AssetManager.save_game_world(GameManager.current_world)
-			
 		_transition_to_zone(target_zone_id, "building facade!")
 
 func _on_transition_entered(body: Node2D, target_zone_id: String, msg_context: String):
@@ -463,6 +487,10 @@ func _on_player_stepped():
 		return
 	if current_region_data.possible_encounters.is_empty():
 		print("Debug: No possible encounters for region: ", current_region_data.name)
+		return
+		
+	# Block wild encounters until the player has a Pokemon to fight with
+	if GameManager.current_save and GameManager.current_save.party_pokemon_ids.is_empty():
 		return
 	
 	var tile_pos = tile_map.local_to_map(player.global_position)

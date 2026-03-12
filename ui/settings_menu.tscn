@@ -18,10 +18,10 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -150.0
-offset_right = 200.0
-offset_bottom = 150.0
+offset_left = -250.0
+offset_top = -250.0
+offset_right = 250.0
+offset_bottom = 250.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/separation = 15
@@ -45,27 +45,47 @@ theme_override_constants/v_separation = 10
 layout_mode = 2
 text = "Gemini API Key:"
 
-[node name="GeminiKeyEdit" type="LineEdit" parent="VBoxContainer/GridContainer"]
+[node name="KeyHBox" type="HBoxContainer" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="GeminiKeyEdit" type="LineEdit" parent="VBoxContainer/GridContainer/KeyHBox"]
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "AIzaSy..."
 secret = true
 
-[node name="ModelLabel" type="Label" parent="VBoxContainer/GridContainer"]
+[node name="FetchModelsButton" type="Button" parent="VBoxContainer/GridContainer/KeyHBox"]
 layout_mode = 2
-text = "Gemini Model:"
+text = "Fetch Models"
 
-[node name="ModelHBox" type="HBoxContainer" parent="VBoxContainer/GridContainer"]
+[node name="HSeparator2" type="HSeparator" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+
+[node name="HSeparator3" type="HSeparator" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+
+[node name="GenModelLabel" type="Label" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+text = "Generation Model:"
+
+[node name="GenModelOption" type="OptionButton" parent="VBoxContainer/GridContainer"]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="ModelOption" type="OptionButton" parent="VBoxContainer/GridContainer/ModelHBox"]
+[node name="LogicModelLabel" type="Label" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+text = "Logic Model:"
+
+[node name="LogicModelOption" type="OptionButton" parent="VBoxContainer/GridContainer"]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="FetchModelsButton" type="Button" parent="VBoxContainer/GridContainer/ModelHBox"]
+[node name="HSeparator4" type="HSeparator" parent="VBoxContainer/GridContainer"]
 layout_mode = 2
-text = "Fetch"
+
+[node name="HSeparator5" type="HSeparator" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
 
 [node name="ImageModelLabel" type="Label" parent="VBoxContainer/GridContainer"]
 layout_mode = 2

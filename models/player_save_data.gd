@@ -6,10 +6,13 @@ extends Resource
 @export var player_name: String = "Red"
 @export var current_region_id: String = ""
 @export var previous_region_id: String = ""
+@export var active_quests: Array = []
+@export var completed_quests: Array = []
 @export var last_pos_x: float = 0.0
 @export var last_pos_y: float = 0.0
 @export var party_pokemon_ids: Array[String] = []
 @export var seen_pokemon_ids: Array[String] = []
+@export var dynamic_state: Dictionary = {}
 @export var image_texture: ImageTexture
 
 func to_dict() -> Dictionary:
@@ -19,6 +22,11 @@ func to_dict() -> Dictionary:
 		"player_name": player_name,
 		"current_region_id": current_region_id,
 		"previous_region_id": previous_region_id,
+		"active_quests": active_quests,
+		"completed_quests": completed_quests,
 		"last_pos_x": last_pos_x,
-		"last_pos_y": last_pos_y
+		"last_pos_y": last_pos_y,
+		"party_pokemon_ids": party_pokemon_ids,
+		"seen_pokemon_ids": seen_pokemon_ids,
+		"dynamic_state": dynamic_state
 	}

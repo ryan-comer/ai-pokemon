@@ -26,6 +26,7 @@ GameManager="*res://core/game_manager.gd"
 AssetManager="*res://core/asset_manager.gd"
 AIOperations="*res://generators/generator_orchestrator.gd"
 EventBus="*res://core/event_bus.gd"
+WorldLogicManager="*res://core/world_logic_manager.gd"
 
 [dotnet]
 

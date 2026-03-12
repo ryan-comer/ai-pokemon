@@ -16,10 +16,14 @@ var current_world_data: GameWorldData
 var _pending_pokedex_images: Array[PokemonData] = []
 var _total_pokedex_images: int = 0
 
-enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_MOVES, WORLD_POKEDEX }
+enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_POKEDEX, WORLD_MOVES_BASE, WORLD_MOVES_ASSIGNMENTS, WORLD_MOVES_EFFECTS, WORLD_ZONES_ASSETS }
 var current_stage: GenerationStage = GenerationStage.NONE
 
 signal generation_stage_changed(stage: GenerationStage)
+
+var _pending_zones: Array[RegionData] = []
+var _total_zones: int = 0
+var _current_zone_generator: Node = null
 
 func _ready():
 	_setup_clients()
@@ -273,11 +277,11 @@ IMPORTANT RULES FOR GENERATING THE POKEDEX ARRAY:
 	generation_progress.emit("Stage 3/4: Requesting Pokedex Data...")
 	llm_client.generate_json(full_prompt, schema)
 
-# --- Stage 4: Moves ---
-func _start_stage_4_moves():
-	print("\n>>> Stage 4: Moves\n")
+# --- Stage 4a: Base Moves ---
+func _start_stage_4a_moves_base():
+	print("\n>>> Stage 4a: Base Moves Generation\n")
 	
-	current_stage = GenerationStage.WORLD_MOVES
+	current_stage = GenerationStage.WORLD_MOVES_BASE
 	generation_stage_changed.emit(current_stage)
 	
 	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
@@ -292,7 +296,7 @@ func _start_stage_4_moves():
 		"properties": {
 			"moves": {
 				"type": "ARRAY",
-				"description": "A comprehensive master list of unique, balanced, thematic moves. Generate exactly %d shared moves that cover all elemental types and mechanics. These are the ONLY moves that exist in the game." % numMoves,
+				"description": "A comprehensive master list of unique, balanced, thematic moves. Generate exactly %d shared moves that cover all elemental types and mechanics." % numMoves,
 				"items": {
 					"type": "OBJECT",
 					"properties": {
@@ -302,63 +306,13 @@ func _start_stage_4_moves():
 						"tier": {"type": "INTEGER", "description": "Power Tier 1-4 based on the Core Scaling Rules."},
 						"power": {"type": "INTEGER", "description": "Base power from 0 to 150. 0 for status moves."},
 						"accuracy": {"type": "INTEGER", "description": "1 to 100 accuracy."},
-						"description": {"type": "STRING", "description": "In-game mechanical description of the move."},
-						"effects": {
-							"type": "ARRAY",
-							"description": "List of effects triggered by this move.",
-							"items": {
-								"type": "OBJECT",
-								"properties": {
-									"trigger": {"type": "STRING", "description": "Allowed: 'on_hit', 'on_use', 'on_miss'"},
-									"condition": {
-										"type": "OBJECT",
-										"description": "Conditions for this effect. e.g. {'chance': 0.1} for 10% chance.",
-										"properties": {"chance": {"type": "NUMBER"}}
-									},
-									"action": {"type": "STRING", "description": "Allowed: 'deal_damage', 'apply_status', 'modify_stat', 'heal', 'recoil', 'lifesteal'"},
-									"target": {"type": "STRING", "description": "Allowed: 'enemy', 'self', 'all_enemies'"},
-									"status_type": {"type": "STRING", "description": "If action=apply_status. Allowed: 'burn', 'freeze', 'paralysis', 'poison', 'sleep', 'confusion', 'flinch'"},
-									"stat": {"type": "STRING", "description": "If action=modify_stat. Allowed: 'attack', 'defense', 'special_attack', 'special_defense', 'speed', 'accuracy', 'evasion'"},
-									"stages": {"type": "INTEGER", "description": "If action=modify_stat. e.g. 1, -1"},
-									"percent": {"type": "NUMBER", "description": "If action is heal, recoil, or lifesteal. A float between 0.0 and 1.0 representing percentage."}
-								},
-								"required": ["trigger", "action", "target"]
-							}
-						}
+						"description": {"type": "STRING", "description": "In-game mechanical description of the move."}
 					},
-					"required": ["id", "name", "type", "power", "accuracy", "description"]
-				}
-			},
-			"pokemon_move_assignments": {
-				"type": "ARRAY",
-				"description": "Assignments mapping each generated Pokemon to their learnset and compatible TM/item moves.",
-				"items": {
-					"type": "OBJECT",
-					"properties": {
-						"pokemon_id": {"type": "STRING", "description": "The exact ID of the Pokemon."},
-						"level_up_moves": {
-							"type": "ARRAY",
-							"description": "10 to 15 moves learned by leveling up, spaced every 3-5 levels starting from level 1. Pull exclusively from the generated 'moves' array IDs, matching the move's Tier to the appropriate level range.",
-							"items": {
-								"type": "OBJECT",
-								"properties": {
-									"level": {"type": "INTEGER", "description": "Level the move is learned (e.g., 1, 7, 14, 21)."},
-									"move_id": {"type": "STRING", "description": "The ID of the move learned. MUST match an exact ID from the 'moves' array."}
-								},
-								"required": ["level", "move_id"]
-							}
-						},
-						"item_moves": {
-							"type": "ARRAY",
-							"description": "List of compatible move IDs from the shared 'moves' array that this Pokemon can learn via items/TMs. Based on its description and type.",
-							"items": {"type": "STRING"}
-						}
-					},
-					"required": ["pokemon_id", "level_up_moves", "item_moves"]
+					"required": ["id", "name", "type", "power", "accuracy", "description", "tier"]
 				}
 			}
 		},
-		"required": ["moves", "pokemon_move_assignments"]
+		"required": ["moves"]
 	}
 	
 	var system_prompt = """You are an expert Pokemon game designer. Based on the theme, plot, and the generated Pokemon list, invent a list of retro-style Pokemon moves.
@@ -366,47 +320,17 @@ Generate EXACTLY %d moves that form the master move pool for this world.
 
 CORE SCALING RULES & MOVE GENERATION GUIDELINES:
 You must strictly adhere to the following power curve based on the "tier" of the move:
-- Tier 1 (Levels 1–10, "The Early Game"): Max Base Power (BP): 20–40. Utility moves, weak STAB moves, or basic normal attacks. High Accuracy (95-100%%), High PP.
-- Tier 2 (Levels 11–25, "The Mid Game"): Max Base Power (BP): 45–65. Reliable elemental attacks or moves with minor secondary effects (flinch chance, lower speed). Medium PP.
+- Tier 1 (Levels 1–10, "The Early Game"): Max Base Power (BP): 20–40. Utility moves, weak STAB moves, or basic attacks. High Accuracy (95-100%%), High PP.
+- Tier 2 (Levels 11–25, "The Mid Game"): Max Base Power (BP): 45–65. Reliable elemental attacks or moves with minor secondary effects. Medium PP.
 - Tier 3 (Levels 26–45, "The Late Game"): Max Base Power (BP): 70–90. Strong staple attacks or powerful setup moves. Lower PP.
-- Tier 4 (Levels 46+, "Ultimate Moves"): Max Base Power (BP): 95–120+. Massive damage with drawbacks (recoil, stat drops, low accuracy). Low PP.
+- Tier 4 (Levels 46+, "Ultimate Moves"): Max Base Power (BP): 95–120+. Massive damage with drawbacks. Low PP.
 
-Pacing: Do not grant a move every single level. Space them out every 3 to 5 levels in the level-up tables.
-Variety: Include a mix of Status (stat changes/effects), Physical (contact), and Special (energy/projectiles) moves.
-Thematic Consistency: Ensure the moves logically match the creature's physical description and elemental type.
-
-Assign each Pokemon its specific level-up learnset and item compatible moves strictly drawing from the generated master move pool. Do NOT invent move IDs that are not present in the master list.
-Each move MUST be formatted according to the provided JSON schema.
-
-CRITICAL INSTRUCTION: You MUST construct the "effects" array using ONLY the exact strings listed below. Do NOT invent new actions, targets, stats, or status types.
-
-ALLOWED ACTIONS: "deal_damage", "apply_status", "modify_stat", "heal", "recoil", "lifesteal"
-ALLOWED TARGETS: "enemy", "self", "all_enemies"
-ALLOWED STATS: "attack", "defense", "special_attack", "special_defense", "speed", "accuracy", "evasion"
-ALLOWED STATUS TYPES: "burn", "freeze", "paralysis", "poison", "sleep", "confusion", "flinch"
-ALLOWED TRIGGERS: "on_use", "on_hit", "on_miss"
-
-EXAMPLES OF VALID EFFECTS ARRAYS:
-1. Basic Attack: 
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}]
-
-2. Attack with 30%% Burn Chance: 
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "condition": {"chance": 0.3}, "action": "apply_status", "target": "enemy", "status_type": "burn"}]
-
-3. Swords Dance (Attack +2): 
-[{"trigger": "on_use", "action": "modify_stat", "target": "self", "stat": "attack", "stages": 2}]
-
-4. Giga Drain (Damage + Heal 50%% of damage dealt): 
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "lifesteal", "target": "self", "percent": 0.5}]
-
-5. Take Down (High damage + Recoil damage to self):
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "recoil", "target": "self", "percent": 0.25}]
-
-6. Superpower (Huge damage, but lowers user's Attack and Defense):
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "attack", "stages": -1}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "defense", "stages": -1}]""" % numMoves
+Variety: Include a mix of Status (0 power), Physical, and Special moves.
+Thematic Consistency: Ensure the moves logically match the creatures and environment you created.
+(Note: You do not need to specify the 'effects' logic for these moves yet, just the base info.)""" % numMoves
 	var full_prompt = system_prompt + "\n\n" + context
 	
-	generation_progress.emit("Stage 4/4: Requesting Moves Data...")
+	generation_progress.emit("Stage 4a/4c: Generating Master Move List...")
 	llm_client.generate_json(full_prompt, schema)
 
 func _on_llm_completed(data: Dictionary):
@@ -420,8 +344,12 @@ func _on_llm_completed(data: Dictionary):
 				_process_stage_2(data)
 			GenerationStage.WORLD_POKEDEX:
 				_process_stage_3(data)
-			GenerationStage.WORLD_MOVES:
-				_process_stage_4(data)
+			GenerationStage.WORLD_MOVES_BASE:
+				_process_stage_4a(data)
+			GenerationStage.WORLD_MOVES_ASSIGNMENTS:
+				_process_stage_4b(data)
+			GenerationStage.WORLD_MOVES_EFFECTS:
+				_process_stage_4c(data)
 
 func _process_pokemon_data(data: Dictionary):
 	generation_progress.emit("Received LLM data. Populating Pokemon...")
@@ -536,11 +464,73 @@ func _process_stage_3(data: Dictionary):
 						z.possible_encounters.append(p.id)
 					break
 					
-	_start_stage_4_moves()
+	_start_stage_4a_moves_base()
 
-func _process_stage_4(data: Dictionary):
-	generation_progress.emit("Parsing Stage 4 Moves...")
+func _process_stage_4a(data: Dictionary):
+	generation_progress.emit("Parsed Stage 4a Moves...")
 	current_world_data.moves = data.get("moves", [])
+	
+	# Pass execution to 4b
+	_start_stage_4b_assignments()
+
+# --- Stage 4b: Move Assignments ---
+func _start_stage_4b_assignments():
+	print("\n>>> Stage 4b: Move Assignments\n")
+	
+	current_stage = GenerationStage.WORLD_MOVES_ASSIGNMENTS
+	generation_stage_changed.emit(current_stage)
+	
+	var context = "Moves List:\n"
+	for m in current_world_data.moves:
+		context += "- %s (ID: %s, Tier: %s, Type: %s): %s\n" % [m.get("name", ""), m.get("id", ""), m.get("tier", 1), m.get("type", ""), m.get("description", "")]
+		
+	context += "\nPokemon List:\n"
+	for p in current_world_data.pokedex:
+		context += "- %s (ID: %s, Types: %s): %s\n" % [p.name, p.id, ", ".join(p.types), p.description]
+		
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"pokemon_move_assignments": {
+				"type": "ARRAY",
+				"description": "Assignments mapping each generated Pokemon to their learnset and compatible TM/item moves.",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"pokemon_id": {"type": "STRING", "description": "The exact ID of the Pokemon."},
+						"level_up_moves": {
+							"type": "ARRAY",
+							"description": "10 to 15 moves learned by leveling up. Pull exclusively from the 'moves' array IDs, matching the move's Tier to the appropriate level range. Do not grant a move every level, space them every 3-5 levels.",
+							"items": {
+								"type": "OBJECT",
+								"properties": {
+									"level": {"type": "INTEGER", "description": "Level the move is learned."},
+									"move_id": {"type": "STRING", "description": "The EXACT ID of the move learned from the Moves List."}
+								},
+								"required": ["level", "move_id"]
+							}
+						},
+						"item_moves": {
+							"type": "ARRAY",
+							"description": "List of compatible move IDs from the shared 'moves' array that this Pokemon can learn via items/TMs.",
+							"items": {"type": "STRING"}
+						}
+					},
+					"required": ["pokemon_id", "level_up_moves", "item_moves"]
+				}
+			}
+		},
+		"required": ["pokemon_move_assignments"]
+	}
+	
+	var system_prompt = "You are assigning move learnsets for Pokemon. Based on the provided Moves List and Pokemon List, assign each Pokemon its specific level-up learnset and item compatible moves strictly drawing from the generated master move pool. Do NOT invent move IDs that are not present in the master list."
+	var full_prompt = system_prompt + "\n\n" + context
+	
+	generation_progress.emit("Stage 4b/4c: Requesting Pokemon Move Assignments...")
+	llm_client.generate_json(full_prompt, schema)
+
+func _process_stage_4b(data: Dictionary):
+	generation_progress.emit("Parsing Stage 4b Assignments...")
 	var assignments = data.get("pokemon_move_assignments", [])
 	
 	# Assign the specific learnsets and machine moves
@@ -559,15 +549,113 @@ func _process_stage_4(data: Dictionary):
 			var rand_move = current_world_data.moves[randi() % current_world_data.moves.size()]
 			p.movepool.append({"level": 1, "move_id": rand_move.get("id", "")})
 			
+	_start_stage_4c_effects()
+
+# --- Stage 4c: Move Effects ---
+func _start_stage_4c_effects():
+	print("\n>>> Stage 4c: Move Effects Generation\n")
+	
+	current_stage = GenerationStage.WORLD_MOVES_EFFECTS
+	generation_stage_changed.emit(current_stage)
+	
+	var context = "Moves List:\n"
+	for m in current_world_data.moves:
+		context += "- %s (ID: %s, Power: %s): %s\n" % [m.get("name", ""), m.get("id", ""), m.get("power", 0), m.get("description", "")]
+		
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"move_effects": {
+				"type": "ARRAY",
+				"description": "Array mapping each move ID to its mechanical effects.",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"move_id": {"type": "STRING", "description": "The exact ID of the move."},
+						"effects": {
+							"type": "ARRAY",
+							"description": "List of effects triggered by this move.",
+							"items": {
+								"type": "OBJECT",
+								"properties": {
+									"trigger": {"type": "STRING", "description": "Allowed: 'on_hit', 'on_use', 'on_miss'"},
+									"condition": {
+										"type": "OBJECT",
+										"description": "Conditions for this effect. e.g. {'chance': 0.1} for 10% chance.",
+										"properties": {"chance": {"type": "NUMBER"}}
+									},
+									"action": {"type": "STRING", "description": "Allowed: 'deal_damage', 'apply_status', 'modify_stat', 'heal', 'recoil', 'lifesteal'"},
+									"target": {"type": "STRING", "description": "Allowed: 'enemy', 'self', 'all_enemies'"},
+									"status_type": {"type": "STRING", "description": "If action=apply_status. Allowed: 'burn', 'freeze', 'paralysis', 'poison', 'sleep', 'confusion', 'flinch'"},
+									"stat": {"type": "STRING", "description": "If action=modify_stat. Allowed: 'attack', 'defense', 'special_attack', 'special_defense', 'speed', 'accuracy', 'evasion'"},
+									"stages": {"type": "INTEGER", "description": "If action=modify_stat. e.g. 1, -1"},
+									"percent": {"type": "NUMBER", "description": "If action is heal, recoil, or lifesteal. A float between 0.0 and 1.0 representing percentage."}
+								},
+								"required": ["trigger", "action", "target"]
+							}
+						}
+					},
+					"required": ["move_id", "effects"]
+				}
+			}
+		},
+		"required": ["move_effects"]
+	}
+	
+	var system_prompt = """You are an expert Pokemon game programmer. Given the list of new custom moves, your task is to generate the mechanical execution arrays (`effects`) for EVERY move.
+You MUST construct the "effects" array using ONLY the exact strings listed below. Do NOT invent new actions, targets, stats, or status types.
+
+ALLOWED ACTIONS: "deal_damage", "apply_status", "modify_stat", "heal", "recoil", "lifesteal"
+ALLOWED TARGETS: "enemy", "self", "all_enemies"
+ALLOWED STATS: "attack", "defense", "special_attack", "special_defense", "speed", "accuracy", "evasion"
+ALLOWED STATUS TYPES: "burn", "freeze", "paralysis", "poison", "sleep", "confusion", "flinch"
+ALLOWED TRIGGERS: "on_use", "on_hit", "on_miss"
+
+EXAMPLES OF VALID EFFECTS ARRAYS:
+1. Basic Attack: 
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}]
+
+2. Attack with 30%% Burn Chance: 
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "condition": {"chance": 0.3}, "action": "apply_status", "target": "enemy", "status_type": "burn"}]
+
+3. Swords Dance (Attack +2): 
+[{"trigger": "on_use", "action": "modify_stat", "target": "self", "stat": "attack", "stages": 2}]
+
+4. Giga Drain (Damage + Heal 50%% of damage dealt): 
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "lifesteal", "target": "self", "percent": 0.5}]
+
+5. Take Down (High damage + Recoil damage to self):
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "recoil", "target": "self", "percent": 0.25}]
+
+6. Superpower (Huge damage, but lowers user's Attack and Defense):
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "attack", "stages": -1}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "defense", "stages": -1}]"""
+	
+	var full_prompt = system_prompt + "\n\n" + context
+	
+	generation_progress.emit("Stage 4c/4c: Requesting Move Mechanical Effects...")
+	llm_client.generate_json(full_prompt, schema)
+
+func _process_stage_4c(data: Dictionary):
+	generation_progress.emit("Parsing Stage 4c Move Effects...")
+	var effects_data = data.get("move_effects", [])
+	
+	for ed in effects_data:
+		var mid = ed.get("move_id", "")
+		var efs = ed.get("effects", [])
+		for i in range(current_world_data.moves.size()):
+			if current_world_data.moves[i].get("id", "") == mid:
+				current_world_data.moves[i]["effects"] = efs
+				break
+	
 	_total_pokedex_images = _pending_pokedex_images.size()
 	if _total_pokedex_images > 0:
 		_process_next_image()
 	else:
-		_finish_world_generation()
+		_start_stage_5_zones()
 
 func _process_next_image():
 	if _pending_pokedex_images.is_empty():
-		_finish_world_generation()
+		_start_stage_5_zones()
 		return
 		
 	current_pokemon_data = _pending_pokedex_images.pop_front()
@@ -575,6 +663,56 @@ func _process_next_image():
 	generation_progress.emit("Generating Image %d of %d: %s..." % [current, _total_pokedex_images, current_pokemon_data.name])
 	var final_prompt = current_pokemon_data.image_prompt + " 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The character has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
 	image_client.generate_image(final_prompt)
+
+func _start_stage_5_zones():
+	print(">>> Stage 5: Zone Map and NPCs Assets\n")
+	current_stage = GenerationStage.WORLD_ZONES_ASSETS
+	generation_stage_changed.emit(current_stage)
+	
+	_pending_zones.clear()
+	_pending_zones.append_array(current_world_data.zones)
+	_total_zones = _pending_zones.size()
+	
+	_generate_next_zone()
+
+func _generate_next_zone():
+	if _current_zone_generator:
+		_current_zone_generator.queue_free()
+		_current_zone_generator = null
+		
+	if _pending_zones.is_empty():
+		_finish_world_generation()
+		return
+		
+	var region = _pending_zones.pop_front()
+	var current = _total_zones - _pending_zones.size()
+	generation_progress.emit("Generating Level %d of %d: %s..." % [current, _total_zones, region.name])
+	
+	_current_zone_generator = load("res://generators/zone_generator.gd").new()
+	add_child(_current_zone_generator)
+	_current_zone_generator.progress_update.connect(func(msg): generation_progress.emit(msg))
+	_current_zone_generator.error_occurred.connect(_on_llm_error)
+	_current_zone_generator.generation_complete.connect(_on_zone_generated)
+	
+	_current_zone_generator.generate_zone(region, current_world_data)
+
+func _on_zone_generated(zone_data: ZoneGenerationData):
+	for b in zone_data.buildings:
+		var interior = RegionData.new()
+		interior.id = b.interior_zone_id
+		interior.name = b.name + " Interior"
+		interior.description = "The interior of " + b.name
+		interior.zone_type = 2 # Dungeon/POI type for smaller enclosed spaces
+		interior.connected_regions.append(zone_data.zone_id) # Link back to parent town
+		
+		# Add this new interior region to the absolute world map
+		current_world_data.zones.append(interior)
+		
+		# Immediately queue it up to be generated
+		_pending_zones.append(interior)
+		_total_zones += 1
+		
+	_generate_next_zone()
 
 func _finish_world_generation():
 	generation_progress.emit("World Generation Complete!")
@@ -605,7 +743,7 @@ func _on_image_completed(texture: ImageTexture):
 		current_pokemon_data.image_texture = texture
 		pokemon_generated.emit(current_pokemon_data)
 		
-		if current_world_data != null and current_stage == GenerationStage.WORLD_MOVES:
+		if current_world_data != null and current_stage == GenerationStage.WORLD_MOVES_EFFECTS:
 			_process_next_image()
 		else:
 			generation_progress.emit("Image generation complete!")
@@ -616,7 +754,7 @@ func _on_image_error(msg: String):
 	if current_pokemon_data:
 		pokemon_generated.emit(current_pokemon_data)
 		
-		if current_world_data != null and current_stage == GenerationStage.WORLD_MOVES:
+		if current_world_data != null and current_stage == GenerationStage.WORLD_MOVES_EFFECTS:
 			_process_next_image()
 		else:
 			current_pokemon_data = null

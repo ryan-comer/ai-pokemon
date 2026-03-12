@@ -10,6 +10,7 @@ var image_client: ImageClient
 
 var current_region: RegionData
 var current_zone_data: ZoneGenerationData
+var generation_world: GameWorldData
 
 var pending_tiles: Array = []
 var pending_buildings: Array = []
@@ -34,7 +35,7 @@ func _setup_clients():
 	image_client.image_generated.connect(_on_image_completed)
 	image_client.generation_failed.connect(_on_error)
 
-func generate_zone(region: RegionData):
+func generate_zone(region: RegionData, world: GameWorldData = null):
 	current_region = region
 	current_zone_data = ZoneGenerationData.new()
 	current_zone_data.zone_id = region.id
@@ -149,7 +150,10 @@ func generate_zone(region: RegionData):
 	var system_prompt = "You are a level designer algorithm. Generate the JSON blueprint for a 2D RPG zone."
 	var full_prompt = system_prompt + "\n\nZone Name: %s\nZone Type (0=Town,1=Route,2=Dungeon): %d\nDescription: %s\n" % [region.name, region.zone_type, region.description]
 	
-	var world = GameManager.current_world
+	if world == null:
+		world = GameManager.current_world
+	generation_world = world
+
 	if world:
 		full_prompt += "\n--- WORLD CONTEXT ---\n"
 		full_prompt += "User Prompt Theme: " + world.theme_prompt + "\n"
@@ -329,10 +333,11 @@ func _process_next_npc():
 	current_npc = pending_npcs.pop_front()
 	
 	# Check if we already generated a sprite for this character in this world
-	if GameManager.current_world:
-		if AssetManager.has_npc_image(GameManager.current_world.id, current_npc.name):
+	var target_world_id = GameManager.current_world.id if GameManager.current_world else ""
+	if target_world_id != "":
+		if AssetManager.has_npc_image(target_world_id, current_npc.name):
 			progress_update.emit("Found cached sprite for: " + current_npc.name)
-			current_npc.image_texture = AssetManager.load_npc_image(GameManager.current_world.id, current_npc.name)
+			current_npc.image_texture = AssetManager.load_npc_image(target_world_id, current_npc.name)
 			current_npc = null
 			_process_next_npc()
 			return
@@ -404,8 +409,10 @@ func _stitch_atlas():
 	current_zone_data.atlas_texture = ImageTexture.create_from_image(atlas_img)
 	_finish_generation()
 
-func _finish_generation():
-	AssetManager.save_zone_data(current_zone_data, GameManager.current_world.id)
+func _finish_generation(world: GameWorldData = null):
+	var target_world = world if world != null else generation_world
+	var target_world_id = target_world.id if target_world != null else GameManager.current_world.id
+	AssetManager.save_zone_data(current_zone_data, target_world_id)
 	progress_update.emit("Zone Generation Finished!")
 	generation_complete.emit(current_zone_data)
 

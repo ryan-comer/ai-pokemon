@@ -1,5 +1,7 @@
 extends Control
 
+signal starter_chosen
+
 @onready var container = $MarginContainer/VBoxContainer/HBoxContainer
 @onready var detail_panel = $MarginContainer/VBoxContainer/DetailPanel
 @onready var pokemon_name = $MarginContainer/VBoxContainer/DetailPanel/VBoxContainer/NameLabel
@@ -15,6 +17,7 @@ func _ready():
 	choose_button.pressed.connect(_on_choose_pressed)
 	_pick_starters()
 	_build_ui()
+	GameManager.is_in_dialogue = true # Block player movement
 
 func _pick_starters():
 	var world = GameManager.current_world
@@ -89,4 +92,6 @@ func _on_choose_pressed():
 	GameManager.current_save.party_pokemon_ids.append(selected_starter.id)
 	AssetManager.save_player_data(GameManager.current_save)
 	
-	get_tree().change_scene_to_file("res://world/zone_level.tscn")
+	GameManager.is_in_dialogue = false
+	starter_chosen.emit()
+	queue_free()
