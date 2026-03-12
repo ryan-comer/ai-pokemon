@@ -81,6 +81,14 @@ text = "Logic Model:"
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="DialogueModelLabel" type="Label" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+text = "Dialogue Model:"
+
+[node name="DialogueModelOption" type="OptionButton" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+
 [node name="HSeparator4" type="HSeparator" parent="VBoxContainer/GridContainer"]
 layout_mode = 2
 

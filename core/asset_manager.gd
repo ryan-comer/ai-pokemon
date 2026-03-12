@@ -8,6 +8,7 @@ const WORLDS_DIR = "user://worlds/"
 const SAVES_DIR = "user://saves/"
 const ZONES_DIR = "user://zones/"
 const ATLAS_DIR = "user://zones/atlases/"
+const ZONE_OVERLAYS_DIR = "user://zone_overlays/"
 
 func _ready():
 	# Ensure directories exist
@@ -24,6 +25,8 @@ func _ready():
 		dir.make_dir(ZONES_DIR)
 	if not dir.dir_exists(ATLAS_DIR):
 		dir.make_dir(ATLAS_DIR)
+	if not dir.dir_exists(ZONE_OVERLAYS_DIR):
+		dir.make_dir(ZONE_OVERLAYS_DIR)
 
 func save_pokemon_data(pokemon: PokemonData) -> void:
 	var dict = pokemon.to_dict()
@@ -328,6 +331,9 @@ func load_player_data(save_id: String) -> PlayerSaveData:
 			seen_ids.append(str(sid))
 		save_data.seen_pokemon_ids = seen_ids
 		
+		if data.has("inventory") and typeof(data["inventory"]) == TYPE_ARRAY:
+			save_data.inventory = data["inventory"].duplicate(true)
+		
 		if data.has("image_path"):
 			var img_path = data["image_path"]
 			if FileAccess.file_exists(img_path):
@@ -387,6 +393,14 @@ func save_zone_data(zone: ZoneGenerationData, world_id: String) -> void:
 			if err == OK:
 				dict["npcs"][i]["image_path"] = img_path
 				
+	for i in range(zone.objects.size()):
+		var obj = zone.objects[i]
+		if obj.image_texture:
+			var img_path = IMAGE_DIR + "world_" + world_id + "_obj_" + obj.id + ".png"
+			var err = obj.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["objects"][i]["image_path"] = img_path
+	
 	if zone.atlas_texture:
 		var img_path = ATLAS_DIR + "world_" + world_id + "_zone_" + zone.zone_id + "_atlas.png"
 		var err = zone.atlas_texture.get_image().save_png(img_path)
@@ -494,6 +508,26 @@ func load_zone_data(zone_id: String, world_id: String) -> ZoneGenerationData:
 			b_list.append(b)
 		z.buildings = b_list
 		
+		# Parse objects
+		var o_list: Array[ObjectData] = []
+		for o_dict in data.get("objects", []):
+			var o = ObjectData.new()
+			o.id = o_dict.get("id", "")
+			o.name = o_dict.get("name", "")
+			o.description = o_dict.get("description", "")
+			o.interaction_prompt = o_dict.get("interaction_prompt", "")
+			o.x = o_dict.get("x", 0)
+			o.y = o_dict.get("y", 0)
+			o.image_prompt = o_dict.get("image_prompt", "")
+			if o_dict.has("image_path"):
+				var img_path = o_dict["image_path"]
+				if FileAccess.file_exists(img_path):
+					var img = Image.new()
+					if img.load(img_path) == OK:
+						o.image_texture = ImageTexture.create_from_image(img)
+			o_list.append(o)
+		z.objects = o_list
+		
 		if data.has("atlas_path"):
 			var img_path = data["atlas_path"]
 			if FileAccess.file_exists(img_path):
@@ -519,3 +553,141 @@ func load_npc_image(world_id: String, npc_name: String) -> ImageTexture:
 		if img.load(path) == OK:
 			return ImageTexture.create_from_image(img)
 	return null
+
+# ---- Zone Overlay (per-save zone modifications) ----
+
+func _ensure_overlay_dir(save_id: String) -> void:
+	var overlay_path = ZONE_OVERLAYS_DIR + save_id + "/"
+	var dir = DirAccess.open("user://")
+	if not dir.dir_exists(ZONE_OVERLAYS_DIR):
+		dir.make_dir(ZONE_OVERLAYS_DIR)
+	if not dir.dir_exists(overlay_path):
+		dir.make_dir(overlay_path)
+
+func save_zone_overlay(overlay: ZoneOverlayData, save_id: String, world_id: String) -> void:
+	_ensure_overlay_dir(save_id)
+	var dict = overlay.to_dict()
+	
+	# Save images for overlay NPCs
+	for i in range(overlay.added_npcs.size()):
+		var npc = overlay.added_npcs[i]
+		if npc.image_texture:
+			var img_path = get_npc_image_path(world_id, npc.name)
+			var err = npc.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["added_npcs"][i]["image_path"] = img_path
+	
+	# Save images for overlay objects
+	for i in range(overlay.added_objects.size()):
+		var obj = overlay.added_objects[i]
+		if obj.image_texture:
+			var img_path = IMAGE_DIR + "world_" + world_id + "_obj_" + obj.id + ".png"
+			var err = obj.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["added_objects"][i]["image_path"] = img_path
+	
+	# Save images for overlay buildings
+	for i in range(overlay.added_buildings.size()):
+		var b = overlay.added_buildings[i]
+		if b.image_texture:
+			var img_path = IMAGE_DIR + "world_" + world_id + "_zone_" + overlay.zone_id + "_overlay_building_" + b.id + ".png"
+			var err = b.image_texture.get_image().save_png(img_path)
+			if err == OK:
+				dict["added_buildings"][i]["image_path"] = img_path
+	
+	var file_path = ZONE_OVERLAYS_DIR + save_id + "/zone_" + overlay.zone_id + ".json"
+	var file = FileAccess.open(file_path, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(dict, "\t"))
+		file.close()
+		print("[AssetManager] Saved zone overlay for zone: ", overlay.zone_id, " save: ", save_id)
+
+func load_zone_overlay(zone_id: String, save_id: String, _world_id: String) -> ZoneOverlayData:
+	var file_path = ZONE_OVERLAYS_DIR + save_id + "/zone_" + zone_id + ".json"
+	if not FileAccess.file_exists(file_path):
+		return null
+	
+	var file = FileAccess.open(file_path, FileAccess.READ)
+	var json_string = file.get_as_text()
+	file.close()
+	
+	var json = JSON.new()
+	if json.parse(json_string) == OK:
+		var data = json.data
+		var overlay = ZoneOverlayData.new()
+		overlay.zone_id = data.get("zone_id", "")
+		
+		# Parse added NPCs
+		var npcs: Array[NpcData] = []
+		for n_dict in data.get("added_npcs", []):
+			var n = _parse_npc_dict(n_dict)
+			npcs.append(n)
+		overlay.added_npcs = npcs
+		
+		# Parse added objects
+		var objects: Array[ObjectData] = []
+		for o_dict in data.get("added_objects", []):
+			var o = ObjectData.new()
+			o.id = o_dict.get("id", "")
+			o.name = o_dict.get("name", "")
+			o.description = o_dict.get("description", "")
+			o.interaction_prompt = o_dict.get("interaction_prompt", "")
+			o.x = o_dict.get("x", 0)
+			o.y = o_dict.get("y", 0)
+			o.image_prompt = o_dict.get("image_prompt", "")
+			if o_dict.has("image_path"):
+				var img_path = o_dict["image_path"]
+				if FileAccess.file_exists(img_path):
+					var img = Image.new()
+					if img.load(img_path) == OK:
+						o.image_texture = ImageTexture.create_from_image(img)
+			objects.append(o)
+		overlay.added_objects = objects
+		
+		# Parse added buildings
+		var buildings: Array[BuildingData] = []
+		for bd in data.get("added_buildings", []):
+			var b = BuildingData.new()
+			b.id = bd.get("id", "")
+			b.name = bd.get("name", "")
+			b.width_tiles = bd.get("width_tiles", 3)
+			b.height_tiles = bd.get("height_tiles", 3)
+			b.grid_x = bd.get("grid_x", 0)
+			b.grid_y = bd.get("grid_y", 0)
+			b.entrance_dir = bd.get("entrance_dir", "bottom")
+			b.image_prompt = bd.get("image_prompt", "")
+			b.interior_zone_id = bd.get("interior_zone_id", "")
+			if bd.has("image_path"):
+				var img_path = bd["image_path"]
+				if FileAccess.file_exists(img_path):
+					var img = Image.new()
+					if img.load(img_path) == OK:
+						b.image_texture = ImageTexture.create_from_image(img)
+			buildings.append(b)
+		overlay.added_buildings = buildings
+		
+		return overlay
+	return null
+
+# Helper to parse a single NPC dict (reusable for both zone data and overlays)
+func _parse_npc_dict(n_dict: Dictionary) -> NpcData:
+	var n = NpcData.new()
+	n.id = n_dict.get("id", "")
+	n.name = n_dict.get("name", "")
+	n.description = n_dict.get("description", "")
+	n.dialog = n_dict.get("dialog", "")
+	n.goals = n_dict.get("goals", "")
+	n.relationships = n_dict.get("relationships", "")
+	n.story_relevance = n_dict.get("story_relevance", "")
+	n.movement_type = n_dict.get("movement_type", "static")
+	n.wander_radius = n_dict.get("wander_radius", 0)
+	n.x = n_dict.get("x", 0)
+	n.y = n_dict.get("y", 0)
+	n.image_prompt = n_dict.get("image_prompt", "")
+	if n_dict.has("image_path"):
+		var img_path = n_dict["image_path"]
+		if FileAccess.file_exists(img_path):
+			var img = Image.new()
+			if img.load(img_path) == OK:
+				n.image_texture = ImageTexture.create_from_image(img)
+	return n

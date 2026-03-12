@@ -31,18 +31,45 @@ func _trigger_evaluation():
 	queued_events.clear()
 	
 	var world_state = GameManager.current_save.dynamic_state
+	var current_zone_id = GameManager.current_save.current_region_id
 	
-	var prompt = "You are the AI Game Master for a Pokemon-style RPG adventure.\n"
+	# Gather current zone context for the LLM
+	var zone_context = _build_zone_context(current_zone_id)
+	
+	var prompt = "You are the AI Game Master for a Pokemon-style RPG. Your role is to dynamically alter the game world to progress quests and create a compelling experience.\n\n"
 	prompt += "World Plot Summary: " + GameManager.current_world.plot_summary + "\n\n"
 	prompt += "Current World State (JSON):\n" + JSON.stringify(world_state) + "\n\n"
 	prompt += "Active Quests: " + JSON.stringify(GameManager.current_save.active_quests) + "\n"
 	prompt += "Completed Quests: " + JSON.stringify(GameManager.current_save.completed_quests) + "\n\n"
+	prompt += "Player Party Pokemon IDs: " + JSON.stringify(GameManager.current_save.party_pokemon_ids) + "\n"
+	prompt += "Player Inventory: " + JSON.stringify(GameManager.current_save.inventory) + "\n\n"
+	prompt += "Current Zone: " + current_zone_id + "\n"
+	prompt += zone_context + "\n\n"
 	prompt += "Recent Events: " + events_to_process + "\n\n"
-	prompt += "Player Party Pokemon IDs: " + JSON.stringify(GameManager.current_save.party_pokemon_ids) + "\n\n"
-	prompt += "Based on recent events and the world state, determine if any state flags or progression markers should be updated, or if quests should be completed or added. Return the exact state variables that need to change, an array of new quests, an array of quest IDs to complete, optionally a notification, and an array of actions to trigger.\n\n"
-	prompt += "AVAILABLE ACTIONS (use the exact type string):\n"
-	prompt += "- 'show_starter_selection': Show the starter Pokemon selection screen. Use this ONLY when the player has just completed a quest about getting their first Pokemon AND their party is currently empty.\n"
-	prompt += "\nOnly include actions when the conditions are clearly met. Do not repeat actions that have already been triggered.\n"
+	
+	prompt += "INSTRUCTIONS:\n"
+	prompt += "Based on the recent events and current world state, decide what changes to make. "
+	prompt += "You MUST use the available tools to ensure the game world supports quest progression. For example:\n"
+	prompt += "- If a quest requires the player to talk to a specific NPC, make sure that NPC exists in the appropriate zone. If not, use 'create_npc' to add them.\n"
+	prompt += "- If a quest involves interacting with an object (terminal, switch, item on the ground), use 'create_object' to place it in the zone.\n"
+	prompt += "- If the player needs to reach a new building, use 'create_building' to add it.\n"
+	prompt += "- If a quest involves battling a trainer or wild pokemon, use 'start_pokemon_battle'.\n"
+	prompt += "- If the player should receive an item as a reward or quest progression, use 'give_item'.\n"
+	prompt += "- If the player needs to travel to a different zone, use 'teleport_player'.\n\n"
+	prompt += "IMPORTANT: Check the existing entities in the current zone context before creating duplicates. Only create new entities when they don't already exist.\n"
+	prompt += "PLACEMENT RULES: When using create_npc, create_object, or create_building, you MUST place them on walkable tiles (not solid/wall tiles). Refer to the zone tilemap grid provided in the zone context. Tiles marked as solid (S) are walls or obstacles — only place entities on walkable (.) tiles. Stay within the grid bounds.\n\n"
+	
+	prompt += "AVAILABLE ACTIONS (use the exact type string in the actions array):\n"
+	prompt += "- 'show_starter_selection': Show the starter Pokemon selection screen. Use ONLY when the player has completed a quest about getting their first Pokemon AND their party is empty.\n"
+	prompt += "- 'create_npc': Create a new NPC in the current zone. Params: name (string), description (string), dialog (string), x (int, grid coord), y (int, grid coord), image_prompt (string, visual description for pixel art generation), goals (string), story_relevance (string), movement_type (string: 'static', 'wander', or 'spin'), wander_radius (int, in tiles, only if movement_type='wander').\n"
+	prompt += "- 'create_object': Create an interactable object in the current zone. Params: name (string), description (string), interaction_prompt (string, hint text), x (int, grid coord), y (int, grid coord), image_prompt (string, visual description for pixel art generation).\n"
+	prompt += "- 'create_building': Create a new building in the current zone. Params: name (string), x (int, grid coord), y (int, grid coord), width_tiles (int), height_tiles (int), entrance_dir (string: 'top', 'bottom', 'left', 'right'), image_prompt (string, visual description for pixel art generation).\n"
+	prompt += "- 'start_pokemon_battle': Start a pokemon battle. Params: pokemon_id (string, ID of a wild pokemon to fight) OR trainer_name (string) + trainer_pokemon_ids (array of string pokemon IDs for a trainer battle).\n"
+	prompt += "- 'give_item': Give an item to the player. Params: item_id (string), item_name (string), quantity (int).\n"
+	prompt += "- 'teleport_player': Teleport the player to a specific zone. Params: zone_id (string), x (int, grid coord), y (int, grid coord).\n\n"
+	
+	prompt += "Only include actions when conditions are clearly met. Do not repeat actions that have already been triggered.\n"
+	prompt += "Return state_updates, new quests, completed quest IDs, an optional notification, and the actions array.\n"
 	
 	var schema = {
 		"type": "object",
@@ -74,12 +101,12 @@ func _trigger_evaluation():
 			},
 			"actions": {
 				"type": "array",
-				"description": "List of game actions to trigger based on the current state. Only include actions when conditions are clearly met.",
+				"description": "List of game actions to trigger. Use available action types to alter the world and progress quests.",
 				"items": {
 					"type": "object",
 					"properties": {
-						"type": {"type": "string", "description": "The action type identifier, e.g. 'show_starter_selection'"},
-						"params": {"type": "object", "description": "Optional parameters for the action."}
+						"type": {"type": "string", "description": "The action type: 'show_starter_selection', 'create_npc', 'create_object', 'create_building', 'start_pokemon_battle', 'give_item', 'teleport_player'"},
+						"params": {"type": "object", "description": "Parameters for the action."}
 					},
 					"required": ["type"]
 				}
@@ -89,6 +116,115 @@ func _trigger_evaluation():
 	
 	print("[WorldLogicManager] Requesting state evaluation from LLM...")
 	llm_client.generate_json(prompt, schema)
+
+func _build_zone_context(zone_id: String) -> String:
+	var context = ""
+	
+	# Get region data
+	for z in GameManager.current_world.zones:
+		if z.id == zone_id:
+			context += "Zone Name: " + z.name + "\n"
+			context += "Zone Description: " + z.description + "\n"
+			break
+	
+	# Get zone generation data (existing NPCs, buildings, objects)
+	var zone_data = AssetManager.load_zone_data(zone_id, GameManager.current_world.id)
+	if zone_data:
+		# Tilemap grid context
+		if not zone_data.grid.is_empty():
+			var grid = zone_data.grid
+			context += "Grid Size: " + str(grid[0].size()) + "x" + str(grid.size()) + " tiles\n"
+			
+			# Build tile legend showing which IDs are solid vs walkable
+			var solid_ids = []
+			var walkable_ids = []
+			for key in zone_data.tile_dictionary.keys():
+				var tile_info = zone_data.tile_dictionary[key]
+				var tile_name = tile_info.get("name", key)
+				var is_solid = tile_info.get("is_solid", false)
+				if typeof(is_solid) == TYPE_STRING:
+					is_solid = (is_solid.to_lower() == "true")
+				if is_solid:
+					solid_ids.append(str(key) + "=" + tile_name)
+				else:
+					walkable_ids.append(str(key) + "=" + tile_name)
+			
+			context += "Walkable tiles: " + ", ".join(walkable_ids) + "\n"
+			if not solid_ids.is_empty():
+				context += "Solid/wall tiles: " + ", ".join(solid_ids) + "\n"
+			
+			# Compact grid visualization: S=solid, .=walkable
+			context += "Tilemap grid (S=solid, .=walkable):\n"
+			# Build a set of solid tile IDs for quick lookup
+			var solid_set = {}
+			for key in zone_data.tile_dictionary.keys():
+				var tile_info = zone_data.tile_dictionary[key]
+				var is_solid = tile_info.get("is_solid", false)
+				if typeof(is_solid) == TYPE_STRING:
+					is_solid = (is_solid.to_lower() == "true")
+				if is_solid:
+					solid_set[str(key)] = true
+			
+			for y in range(grid.size()):
+				var row_str = ""
+				var row = grid[y]
+				for x in range(row.size()):
+					var cell_id = str(int(row[x]))
+					if solid_set.has(cell_id):
+						row_str += "S"
+					else:
+						row_str += "."
+				context += row_str + "\n"
+			context += "\n"
+		if not zone_data.npcs.is_empty():
+			context += "Existing NPCs in zone: "
+			var npc_names = []
+			for n in zone_data.npcs:
+				npc_names.append(n.name + " (id:" + n.id + " at " + str(n.x) + "," + str(n.y) + ")")
+			context += ", ".join(npc_names) + "\n"
+		
+		if not zone_data.objects.is_empty():
+			context += "Existing objects in zone: "
+			var obj_names = []
+			for o in zone_data.objects:
+				obj_names.append(o.name + " (id:" + o.id + " at " + str(o.x) + "," + str(o.y) + ")")
+			context += ", ".join(obj_names) + "\n"
+		
+		if not zone_data.buildings.is_empty():
+			context += "Existing buildings in zone: "
+			var b_names = []
+			for b in zone_data.buildings:
+				b_names.append(b.name + " (id:" + b.id + " at " + str(b.grid_x) + "," + str(b.grid_y) + ")")
+			context += ", ".join(b_names) + "\n"
+	
+	# Include overlay data too
+	var overlay = AssetManager.load_zone_overlay(zone_id, GameManager.current_save.save_id, GameManager.current_world.id)
+	if overlay:
+		if not overlay.added_npcs.is_empty():
+			context += "Save-specific NPCs: "
+			var npc_names = []
+			for n in overlay.added_npcs:
+				npc_names.append(n.name + " (id:" + n.id + ")")
+			context += ", ".join(npc_names) + "\n"
+		
+		if not overlay.added_objects.is_empty():
+			context += "Save-specific objects: "
+			var obj_names = []
+			for o in overlay.added_objects:
+				obj_names.append(o.name + " (id:" + o.id + ")")
+			context += ", ".join(obj_names) + "\n"
+		
+		if not overlay.added_buildings.is_empty():
+			context += "Save-specific buildings: "
+			var b_names = []
+			for b in overlay.added_buildings:
+				b_names.append(b.name + " (id:" + b.id + ")")
+			context += ", ".join(b_names) + "\n"
+	
+	if context == "":
+		context = "(No zone context available)"
+	
+	return context
 
 func _on_llm_completed(response: Dictionary):
 	print("[WorldLogicManager] Evaluation completed!")

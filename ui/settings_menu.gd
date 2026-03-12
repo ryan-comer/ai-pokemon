@@ -5,6 +5,7 @@ extends Control
 
 @onready var gen_model_option = $VBoxContainer/GridContainer/GenModelOption
 @onready var logic_model_option = $VBoxContainer/GridContainer/LogicModelOption
+@onready var dialogue_model_option = $VBoxContainer/GridContainer/DialogueModelOption
 @onready var image_model_option = $VBoxContainer/GridContainer/ImageModelOption
 
 @onready var status_label = $VBoxContainer/StatusLabel
@@ -38,6 +39,10 @@ func _load_existing_settings():
 	logic_model_option.add_item(logic_model)
 	logic_model_option.select(0)
 	
+	var dialogue_model = SettingsManager.get_setting("api", "dialogue_model", "gemini-2.5-flash")
+	dialogue_model_option.add_item(dialogue_model)
+	dialogue_model_option.select(0)
+	
 	var saved_img_model = SettingsManager.get_setting("api", "image_model", "Flux 2 (dev)")
 	image_model_option.select(1 if saved_img_model == "Flux 2 Klein" else 0)
 
@@ -69,9 +74,13 @@ func _on_models_request_completed(result: int, response_code: int, headers: Pack
 			var saved_logic = ""
 			if logic_model_option.item_count > 0:
 				saved_logic = logic_model_option.get_item_text(logic_model_option.selected)
+			var saved_dialogue = ""
+			if dialogue_model_option.item_count > 0:
+				saved_dialogue = dialogue_model_option.get_item_text(dialogue_model_option.selected)
 				
 			gen_model_option.clear()
 			logic_model_option.clear()
+			dialogue_model_option.clear()
 			
 			for m in data.models:
 				if m.has("name") and m.has("supportedGenerationMethods"):
@@ -81,6 +90,7 @@ func _on_models_request_completed(result: int, response_code: int, headers: Pack
 						if model_name.begins_with("gemini"):
 							gen_model_option.add_item(model_name)
 							logic_model_option.add_item(model_name)
+							dialogue_model_option.add_item(model_name)
 			
 			# Restore selections if possible
 			for i in range(gen_model_option.item_count):
@@ -90,6 +100,10 @@ func _on_models_request_completed(result: int, response_code: int, headers: Pack
 			for i in range(logic_model_option.item_count):
 				if logic_model_option.get_item_text(i) == saved_logic:
 					logic_model_option.select(i)
+					break
+			for i in range(dialogue_model_option.item_count):
+				if dialogue_model_option.get_item_text(i) == saved_dialogue:
+					dialogue_model_option.select(i)
 					break
 	else:
 		status_label.text = "Error parsing response."
@@ -104,6 +118,10 @@ func _on_save_pressed():
 	if logic_model_option.item_count > 0:
 		var logic_mod = logic_model_option.get_item_text(logic_model_option.selected)
 		SettingsManager.set_setting("api", "logic_model", logic_mod)
+	
+	if dialogue_model_option.item_count > 0:
+		var dialogue_mod = dialogue_model_option.get_item_text(dialogue_model_option.selected)
+		SettingsManager.set_setting("api", "dialogue_model", dialogue_mod)
 	
 	if image_model_option.item_count > 0:
 		var selected_image_model = image_model_option.get_item_text(image_model_option.selected)

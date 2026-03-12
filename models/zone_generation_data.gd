@@ -9,6 +9,7 @@ extends Resource
 
 @export var atlas_texture: ImageTexture
 @export var buildings: Array[BuildingData] = []
+@export var objects: Array[ObjectData] = []
 
 func to_dict() -> Dictionary:
 	var b_dicts = []
@@ -18,6 +19,10 @@ func to_dict() -> Dictionary:
 	var n_dicts = []
 	for n in npcs:
 		n_dicts.append(n.to_dict())
+	
+	var o_dicts = []
+	for o in objects:
+		o_dicts.append(o.to_dict())
 		
 	return {
 		"zone_id": zone_id,
@@ -25,5 +30,6 @@ func to_dict() -> Dictionary:
 		"grid": grid,
 		"npcs": n_dicts,
 		"transitions": transitions,
-		"buildings": b_dicts
+		"buildings": b_dicts,
+		"objects": o_dicts
 	}

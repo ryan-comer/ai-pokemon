@@ -5,7 +5,7 @@ signal generation_completed(response: Dictionary)
 signal generation_failed(error_message: String)
 signal chunk_received(chunk: String)
 
-enum Purpose { GENERATION, GAME_LOGIC }
+enum Purpose { GENERATION, GAME_LOGIC, DIALOGUE }
 
 @export var current_purpose: Purpose = Purpose.GENERATION
 
@@ -49,7 +49,11 @@ func _begin_request(prompt: String, schema: Dictionary) -> void:
 		if not key.is_empty():
 			gemini_api_key = key
 			
-		var prefix = "gen" if current_purpose == Purpose.GENERATION else "logic"
+		var prefix = "gen"
+		if current_purpose == Purpose.GAME_LOGIC:
+			prefix = "logic"
+		elif current_purpose == Purpose.DIALOGUE:
+			prefix = "dialogue"
 		
 		var m_name = SettingsManager.get_setting("api", prefix + "_model", "")
 		if not m_name.is_empty():

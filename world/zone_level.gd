@@ -12,6 +12,7 @@ var generator: ZoneGenerator
 
 var encounter_coords: Array[Vector2i] = []
 var current_region_data: RegionData
+var current_zone_overlay: ZoneOverlayData
 
 var dialogue_overlay_scene = preload("res://ui/dialogue_overlay.tscn")
 var dialogue_overlay
@@ -21,6 +22,9 @@ var quest_log
 
 var in_game_menu_scene = preload("res://ui/in_game_menu.tscn")
 var in_game_menu
+
+var npc_scene = preload("res://world/npc.tscn")
+var object_scene = preload("res://world/interactable_object.tscn")
 
 func _ready():
 	dialogue_overlay = dialogue_overlay_scene.instantiate()
@@ -57,8 +61,262 @@ func _on_world_action(action_type: String, params: Dictionary):
 			var starter_scene = preload("res://ui/starter_selection.tscn")
 			var starter_overlay = starter_scene.instantiate()
 			$CanvasLayer.add_child(starter_overlay)
+		"create_npc":
+			_action_create_npc(params)
+		"create_object":
+			_action_create_object(params)
+		"create_building":
+			_action_create_building(params)
+		"start_pokemon_battle":
+			_action_start_battle(params)
+		"give_item":
+			_action_give_item(params)
+		"teleport_player":
+			_action_teleport_player(params)
 		_:
 			print("[ZoneLevel] Unknown action type: ", action_type)
+
+# ---- Action Handlers ----
+
+func _action_create_npc(params: Dictionary):
+	var npc_data = NpcData.new()
+	npc_data.id = params.get("name", "npc_" + str(randi())).to_lower().replace(" ", "_")
+	npc_data.name = params.get("name", "Unknown NPC")
+	npc_data.description = params.get("description", "")
+	npc_data.dialog = params.get("dialog", "")
+	npc_data.goals = params.get("goals", "")
+	npc_data.story_relevance = params.get("story_relevance", "")
+	npc_data.movement_type = params.get("movement_type", "static")
+	npc_data.wander_radius = int(params.get("wander_radius", 0))
+	npc_data.x = int(params.get("x", 5))
+	npc_data.y = int(params.get("y", 5))
+	npc_data.image_prompt = params.get("image_prompt", "")
+	
+	# Instantiate NPC immediately (without image for now)
+	var npc_instance = npc_scene.instantiate()
+	npc_instance.global_position = Vector2(npc_data.x * 64 + 32, npc_data.y * 64 + 32)
+	add_child(npc_instance)
+	npc_instance.setup(npc_data)
+	npc_instance.npc_clicked.connect(_on_npc_clicked)
+	
+	# Save to overlay
+	_ensure_overlay()
+	current_zone_overlay.added_npcs.append(npc_data)
+	_save_overlay()
+	
+	print("[ZoneLevel] Created NPC: ", npc_data.name, " at (", npc_data.x, ", ", npc_data.y, ")")
+
+func _action_create_object(params: Dictionary):
+	var obj_data = ObjectData.new()
+	obj_data.id = params.get("name", "obj_" + str(randi())).to_lower().replace(" ", "_")
+	obj_data.name = params.get("name", "Unknown Object")
+	obj_data.description = params.get("description", "")
+	obj_data.interaction_prompt = params.get("interaction_prompt", "")
+	obj_data.x = int(params.get("x", 5))
+	obj_data.y = int(params.get("y", 5))
+	obj_data.image_prompt = params.get("image_prompt", "")
+	
+	# Instantiate object immediately
+	var obj_instance = object_scene.instantiate()
+	obj_instance.global_position = Vector2(obj_data.x * 64 + 32, obj_data.y * 64 + 32)
+	add_child(obj_instance)
+	obj_instance.setup(obj_data)
+	obj_instance.object_clicked.connect(_on_object_clicked)
+	
+	# Save to overlay
+	_ensure_overlay()
+	current_zone_overlay.added_objects.append(obj_data)
+	_save_overlay()
+	
+	print("[ZoneLevel] Created object: ", obj_data.name, " at (", obj_data.x, ", ", obj_data.y, ")")
+
+func _action_create_building(params: Dictionary):
+	var b = BuildingData.new()
+	b.id = params.get("name", "bld_" + str(randi())).to_lower().replace(" ", "_")
+	b.name = params.get("name", "Unknown Building")
+	b.grid_x = int(params.get("x", 5))
+	b.grid_y = int(params.get("y", 5))
+	b.width_tiles = int(params.get("width_tiles", 3))
+	b.height_tiles = int(params.get("height_tiles", 3))
+	b.entrance_dir = params.get("entrance_dir", "bottom")
+	b.image_prompt = params.get("image_prompt", "")
+	
+	# Create a placeholder building node immediately
+	var base_node = Node2D.new()
+	base_node.name = "Building_" + b.id
+	var px_x = b.grid_x * 64
+	var px_y = b.grid_y * 64
+	base_node.global_position = Vector2(px_x, px_y)
+	
+	var w_pixels = b.width_tiles * 64
+	var h_pixels = b.height_tiles * 64
+	
+	# Placeholder sprite (colored rectangle)
+	var placeholder = PlaceholderTexture2D.new()
+	placeholder.size = Vector2(w_pixels, h_pixels)
+	var sprite = Sprite2D.new()
+	sprite.texture = placeholder
+	sprite.centered = false
+	sprite.modulate = Color(0.5, 0.4, 0.3, 0.8)
+	base_node.add_child(sprite)
+	
+	# Collision
+	var static_body = StaticBody2D.new()
+	var rect = RectangleShape2D.new()
+	rect.size = Vector2(w_pixels, h_pixels)
+	var col = CollisionShape2D.new()
+	col.shape = rect
+	col.position = Vector2(w_pixels / 2.0, h_pixels / 2.0)
+	static_body.add_child(col)
+	base_node.add_child(static_body)
+	
+	# Entrance trigger
+	var entrance_area = Area2D.new()
+	entrance_area.name = "Entrance"
+	var ent_shape = RectangleShape2D.new()
+	ent_shape.size = Vector2(64, 64)
+	var ent_col = CollisionShape2D.new()
+	ent_col.shape = ent_shape
+	
+	var door_x = w_pixels / 2.0
+	var door_y = h_pixels + 32
+	if b.entrance_dir == "top":
+		door_x = w_pixels / 2.0
+		door_y = -32
+	elif b.entrance_dir == "left":
+		door_x = -32
+		door_y = h_pixels / 2.0
+	elif b.entrance_dir == "right":
+		door_x = w_pixels + 32
+		door_y = h_pixels / 2.0
+	
+	ent_col.position = Vector2(door_x, door_y)
+	entrance_area.add_child(ent_col)
+	entrance_area.body_entered.connect(_on_building_entered.bind(b))
+	base_node.add_child(entrance_area)
+	
+	add_child(base_node)
+	
+	# Save to overlay
+	_ensure_overlay()
+	current_zone_overlay.added_buildings.append(b)
+	_save_overlay()
+	
+	print("[ZoneLevel] Created building: ", b.name, " at (", b.grid_x, ", ", b.grid_y, ")")
+
+func _action_start_battle(params: Dictionary):
+	# Save position first
+	GameManager.current_save.last_pos_x = player.global_position.x
+	GameManager.current_save.last_pos_y = player.global_position.y
+	AssetManager.save_player_data(GameManager.current_save)
+	
+	var enemy_party: Array[PokemonData] = []
+	
+	if params.has("pokemon_id"):
+		# Wild pokemon battle
+		var pokemon_id = str(params.pokemon_id)
+		var found_pokemon = _find_pokemon_by_id(pokemon_id)
+		if found_pokemon:
+			enemy_party.append(found_pokemon)
+	
+	if params.has("trainer_pokemon_ids") and typeof(params.trainer_pokemon_ids) == TYPE_ARRAY:
+		# Trainer battle
+		for pid in params.trainer_pokemon_ids:
+			var p = _find_pokemon_by_id(str(pid))
+			if p:
+				enemy_party.append(p)
+	
+	if enemy_party.is_empty():
+		# Fallback
+		if not GameManager.current_world.pokedex.is_empty():
+			enemy_party.append(GameManager.current_world.pokedex[0])
+		else:
+			print("[ZoneLevel] Cannot start battle: No pokemon found.")
+			return
+	
+	GameManager.enemy_combat_party = enemy_party
+	
+	# Load player party
+	var actual_party: Array[PokemonData] = []
+	for pid in GameManager.current_save.party_pokemon_ids:
+		var p = _find_pokemon_by_id(pid)
+		if p:
+			actual_party.append(p)
+	
+	if actual_party.is_empty():
+		if not GameManager.current_world.pokedex.is_empty():
+			actual_party.append(GameManager.current_world.pokedex[0])
+	
+	GameManager.player_combat_party = actual_party
+	get_tree().change_scene_to_file("res://ui/combat_screen.tscn")
+
+func _action_give_item(params: Dictionary):
+	var item = {
+		"id": params.get("item_id", "item_" + str(randi())),
+		"name": params.get("item_name", "Unknown Item"),
+		"quantity": int(params.get("quantity", 1))
+	}
+	
+	# Check if item already exists in inventory
+	var found = false
+	for inv_item in GameManager.current_save.inventory:
+		if inv_item.get("id", "") == item.id:
+			inv_item["quantity"] = int(inv_item.get("quantity", 0)) + item.quantity
+			found = true
+			break
+	
+	if not found:
+		GameManager.current_save.inventory.append(item)
+	
+	AssetManager.save_player_data(GameManager.current_save)
+	print("[ZoneLevel] Gave item to player: ", item.name, " x", item.quantity)
+
+func _action_teleport_player(params: Dictionary):
+	var target_zone_id = params.get("zone_id", "")
+	if target_zone_id == "":
+		print("[ZoneLevel] Teleport failed: No zone_id provided.")
+		return
+	
+	var target_x = float(params.get("x", 0)) * 64.0 + 32.0
+	var target_y = float(params.get("y", 0)) * 64.0 + 32.0
+	
+	if target_zone_id == GameManager.current_save.current_region_id:
+		# Same zone — just move the player
+		player.global_position = Vector2(target_x, target_y)
+		print("[ZoneLevel] Teleported player within zone to (", target_x, ", ", target_y, ")")
+	else:
+		# Different zone — transition
+		GameManager.current_save.previous_region_id = GameManager.current_save.current_region_id
+		GameManager.current_save.current_region_id = target_zone_id
+		GameManager.current_save.last_pos_x = target_x
+		GameManager.current_save.last_pos_y = target_y
+		AssetManager.save_player_data(GameManager.current_save)
+		get_tree().reload_current_scene()
+
+# ---- Overlay Helpers ----
+
+func _ensure_overlay():
+	if current_zone_overlay == null:
+		current_zone_overlay = ZoneOverlayData.new()
+		current_zone_overlay.zone_id = GameManager.current_save.current_region_id
+
+func _save_overlay():
+	if current_zone_overlay:
+		AssetManager.save_zone_overlay(
+			current_zone_overlay,
+			GameManager.current_save.save_id,
+			GameManager.current_world.id
+		)
+
+# ---- Pokemon Lookup Helper ----
+
+func _find_pokemon_by_id(pokemon_id: String) -> PokemonData:
+	for p in GameManager.current_world.pokedex:
+		if p.id == pokemon_id:
+			return p
+	return null
+
+# ---- Standard Scene Setup ----
 
 func _on_pokemon_btn_pressed():
 	party_viewer.setup_party()
@@ -133,7 +391,22 @@ func _check_and_load_zone():
 	var zone_data = AssetManager.load_zone_data(region_id, GameManager.current_world.id)
 	
 	if zone_data != null and zone_data.atlas_texture != null:
-		# Zone already exists! Load it up
+		# Load save-specific overlay and merge with zone data
+		var overlay = AssetManager.load_zone_overlay(
+			region_id,
+			GameManager.current_save.save_id,
+			GameManager.current_world.id
+		)
+		if overlay:
+			current_zone_overlay = overlay
+			# Merge overlay entities into zone data for rendering
+			for n in overlay.added_npcs:
+				zone_data.npcs.append(n)
+			for o in overlay.added_objects:
+				zone_data.objects.append(o)
+			for b in overlay.added_buildings:
+				zone_data.buildings.append(b)
+		
 		loading_ui.hide()
 		_build_scene(zone_data)
 	else:
@@ -241,7 +514,6 @@ func _build_scene(data: ZoneGenerationData):
 		var scale_factor = 64.0 / float(tex.get_width())
 		s.scale = Vector2(scale_factor, scale_factor)
 
-	var npc_scene = load("res://world/npc.tscn")
 	if npc_scene:
 		# Draw exterior NPCs
 		for npc_data in data.npcs:
@@ -260,14 +532,20 @@ func _build_scene(data: ZoneGenerationData):
 					if b.interior_zone_id == current_region_data.id:
 						for npc_data in b.npcs:
 							var npc_instance = npc_scene.instantiate()
-							# For interiors, the generated grid is likely a fixed size square (e.g. 15x15)
-							# Let's loosely center them based on their rough interior X/Y coords vs the room size.
-							# Or just use the raw coordinates assuming the AI built the room around them.
 							npc_instance.global_position = Vector2(npc_data.x * 64 + 32, npc_data.y * 64 + 32)
 							add_child(npc_instance)
 							npc_instance.setup(npc_data)
 							npc_instance.npc_clicked.connect(_on_npc_clicked)
 						break
+	
+	# Draw interactable objects
+	if object_scene:
+		for obj_data in data.objects:
+			var obj_instance = object_scene.instantiate()
+			obj_instance.global_position = Vector2(obj_data.x * 64 + 32, obj_data.y * 64 + 32)
+			add_child(obj_instance)
+			obj_instance.setup(obj_data)
+			obj_instance.object_clicked.connect(_on_object_clicked)
 			
 	_create_world_bounds(grid[0].size(), grid.size())
 	
@@ -296,6 +574,16 @@ func _on_npc_clicked(npc: NPC):
 	dialogue_overlay.dialogue_finished.connect(func():
 		npc.is_talking = false
 	, CONNECT_ONE_SHOT)
+
+func _on_object_clicked(obj: InteractableObject):
+	if dialogue_overlay.visible: return # Already in dialogue
+	
+	# Check distance to player
+	var dist = player.global_position.distance_to(obj.global_position)
+	if dist > 100.0:
+		return # Too far away
+	
+	dialogue_overlay.show_object_interaction(obj.data)
 
 func _create_world_bounds(width: int, height: int):
 	var static_body = StaticBody2D.new()
@@ -517,12 +805,8 @@ func _trigger_wild_encounter():
 	
 	# Generate Wild Pokemon
 	var base_id = current_region_data.possible_encounters.pick_random()
-	var base_pokemon: PokemonData = null
-	for pokedex_entry in GameManager.current_world.pokedex:
-		if pokedex_entry.id == base_id:
-			base_pokemon = pokedex_entry
-			break
-			
+	var base_pokemon = _find_pokemon_by_id(base_id)
+	
 	if not base_pokemon:
 		# Fallback if ID not found somehow
 		base_pokemon = GameManager.current_world.pokedex[0]
@@ -533,12 +817,7 @@ func _trigger_wild_encounter():
 	# Load player's actual party into GameManager
 	var actual_party: Array[PokemonData] = []
 	for pid in GameManager.current_save.party_pokemon_ids:
-		var p: PokemonData = null
-		for pokedex_entry in GameManager.current_world.pokedex:
-			if pokedex_entry.id == pid:
-				p = pokedex_entry
-				break
-		
+		var p = _find_pokemon_by_id(pid)
 		if p:
 			actual_party.append(p)
 		
