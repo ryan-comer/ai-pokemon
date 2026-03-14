@@ -81,7 +81,12 @@ func _on_models_request_completed(result: int, response_code: int, headers: Pack
 			gen_model_option.clear()
 			logic_model_option.clear()
 			dialogue_model_option.clear()
-			
+
+			# Always include Local OpenAI as an option
+			gen_model_option.add_item("Local OpenAI")
+			logic_model_option.add_item("Local OpenAI")
+			dialogue_model_option.add_item("Local OpenAI")
+
 			for m in data.models:
 				if m.has("name") and m.has("supportedGenerationMethods"):
 					var methods = m.supportedGenerationMethods

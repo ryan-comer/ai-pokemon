@@ -147,58 +147,55 @@ func generate_zone(region: RegionData, world: GameWorldData = null):
 		"required": ["grid", "tile_types", "npcs", "transitions"]
 	}
 	
-	var system_prompt = "You are a level designer algorithm. Generate the JSON blueprint for a 2D RPG zone."
-	var full_prompt = system_prompt + "\n\nZone Name: %s\nZone Type (0=Town,1=Route,2=Dungeon): %d\nDescription: %s\n" % [region.name, region.zone_type, region.description]
-	
+	var system_prompt = "You are a level designer. Output ONLY a single JSON object — no explanation, no thinking, no markdown code fences, no commentary before or after. Start your response with { and end with }."
+	var full_prompt = system_prompt + "\n\nGenerate the JSON tilemap for this zone:\nZone: %s | Type: %s | Description: %s\n" % [region.name, ["Town", "Route", "Dungeon"][region.zone_type], region.description]
+
 	if world == null:
 		world = GameManager.current_world
 	generation_world = world
 
 	if world:
-		full_prompt += "\n--- WORLD CONTEXT ---\n"
-		full_prompt += "User Prompt Theme: " + world.theme_prompt + "\n"
-		full_prompt += "World Premise: " + world.description + "\n"
-		full_prompt += "Plot Summary: " + world.plot_summary + "\n"
-		
-		full_prompt += "Major Characters in the World:\n"
-		for c in world.major_characters:
-			full_prompt += "- " + c.name + " (" + c.role + "): " + c.motivation + "\n"
-		full_prompt += "---------------------\n\n"
-	
+		full_prompt += "\nWorld: %s\nPlot: %s\n" % [world.description, world.plot_summary]
+		if world.major_characters.size() > 0:
+			full_prompt += "Key Characters: "
+			var char_parts = []
+			for c in world.major_characters:
+				char_parts.append(c.name + " (" + c.role + ")")
+			full_prompt += ", ".join(char_parts) + "\n"
+
 	if region.connected_regions.size() > 0:
-		full_prompt += "This zone connects to the following region IDs: " + ", ".join(region.connected_regions) + ".\n"
-		full_prompt += "You MUST place at least one exit/transition in the 'transitions' array pointing to each of these connected region IDs, placed logically at the edges of the map or at paths.\n"
-		
-	full_prompt += "Make sure the walkable ground tile is '0'.\n"
-	full_prompt += "GLOBAL RULE - Organic Tile Clustering: You MUST group similar tiles together. Water should form continuous ponds, trees should form thick groves, and tall grass should generate in large contiguous patches. Strictly avoid 'checkerboard' or noisy, randomized individual tile placements.\n"
-	full_prompt += "GLOBAL RULE - Reachability: Every single walkable area, building entrance, NPC, and transition MUST be fully accessible to the player. Do NOT create solid walls (trees, rocks, etc.) that completely block off sections of the map, trap the player, or prevent them from reaching exits and points of interest. Furthermore, buildings MUST NEVER be placed on top of or clipping into solid tiles (like trees, mountains, or fences); their footprints and entrances must be completely sitting on walkable paths or clear ground.\n\n"
-	
+		full_prompt += "\nConnected regions (MUST have transitions for each): " + ", ".join(region.connected_regions) + "\n"
+
+	# Grid size instructions per zone type
 	if region.zone_type == 0:
-		full_prompt += "TOWN DESIGN (Zone Type 0):\n"
-		full_prompt += "- Grid Size: MUST be roughly 25x25 to 30x30.\n"
-		full_prompt += "- Boundaries: The entire outer perimeter must be walled off with a thick border of solid tiles (trees, mountains, or fences).\n"
-		full_prompt += "- Paths First: Generate a clear, connected network of path tiles (brick/gravel) that lead from the zone transitions to the center of town.\n"
-		full_prompt += "- Building Placement: Cluster 3 to 5 'buildings' logically along these paths. You MUST include a PokeCenter and a PokeMart. Key buildings like the PokeCenter and PokeMart should be highly accessible near the center or entrance. Ensure building footprints fit logically. In their image_prompts, PokeCenters MUST have a distinct red roof and white walls. PokeMarts MUST have a distinct blue roof and white walls.\n"
-		full_prompt += "- Safe Zones: Strictly forbid is_encounter_tile = true (tall grass/deep water) inside the main town area.\n"
+		full_prompt += "\nTOWN RULES:\n"
+		full_prompt += "- Grid: 20x20 (20 rows, each row has 20 integers)\n"
+		full_prompt += "- Tile 0 = walkable ground. Surround the perimeter with solid border tiles.\n"
+		full_prompt += "- Place 3-5 buildings along paths. Include a PokeCenter (red roof, white walls) and PokeMart (blue roof, white walls).\n"
+		full_prompt += "- No encounter tiles inside town. All NPCs/buildings/transitions must be reachable.\n"
 	elif region.zone_type == 1:
-		full_prompt += "ROUTE DESIGN (Zone Type 1):\n"
-		full_prompt += "- Grid Size: MUST be rectangular, e.g., 16x40 or 40x16, to emphasize travel.\n"
-		full_prompt += "- Guided Linearity: Create a winding main path connecting the entrance transition to the exit transition. Do not make it a straight line.\n"
-		full_prompt += "- Choke Points: Use natural obstacles (clusters of trees, rock formations, or water) to break up the space and create choke points.\n"
-		full_prompt += "- The Tall Grass Tax: Place large, organic-looking blocks of is_encounter_tile = true (tall grass) that intentionally block the most direct path, forcing the player to walk through them to progress. Avoid scattering single, isolated grass tiles.\n"
+		full_prompt += "\nROUTE RULES:\n"
+		full_prompt += "- Grid: 30x14 (30 rows of 14 columns) — a tall vertical corridor.\n"
+		full_prompt += "- Tile 0 = walkable ground. Create a winding path from the top edge to the bottom edge.\n"
+		full_prompt += "- IMPORTANT: All zone transitions (exits) MUST be placed on the NORTH edge (y=0) or SOUTH edge (y=29). The player travels north/south along routes.\n"
+		full_prompt += "- Place large patches of encounter tiles (tall grass) along and blocking the direct path.\n"
+		full_prompt += "- Use tree/rock clusters as obstacles. All transitions must be reachable.\n"
 	elif region.zone_type == 2:
-		full_prompt += "DUNGEON DESIGN (Zone Type 2):\n"
-		full_prompt += "- Grid Size: MUST be roughly 35x35 to 40x40.\n"
-		full_prompt += "- Structure: Create a maze-like layout using claustrophobic borders (cave walls or dense thickets).\n"
-		full_prompt += "- Exploration: Build a main critical path that leads to the transitions, but include 2 to 3 deliberate dead-end branches designed for NPC placements or future loot.\n"
-		full_prompt += "- Hostile Ground: The majority of the walkable floor should be flagged as is_encounter_tile = true.\n"
-		
-	full_prompt += "\nNPC GENERATION RULES:\n"
-	full_prompt += "- Populate the zone's 'npcs' array with characters relevant to the narrative and location.\n"
-	full_prompt += "- Populate building 'npcs' arrays with specific indoor characters like Nurse Joy in PokeCenters or clerks in PokeMarts.\n"
-	full_prompt += "- CACHING RULE: If an NPC is a recurring character (like Nurse Joy) or a Major Character explicitly listed in the World Context, you MUST use their EXACT identical 'name'. We use this to cache their sprite between zones. Do not invent new names for them.\n"
-	full_prompt += "- Ensure each NPC's 'dialog' reflects the current narrative state, hints at the Apex Objective, or provides lore.\n"
-	
+		full_prompt += "\nDUNGEON RULES:\n"
+		full_prompt += "- Grid: 25x25 (25 rows of 25 integers)\n"
+		full_prompt += "- Tile 0 = walkable ground. Create maze-like corridors with cave walls.\n"
+		full_prompt += "- Most walkable floor should be encounter tiles. Include 2-3 dead-end branches.\n"
+		full_prompt += "- All transitions must be reachable via the main path.\n"
+
+	full_prompt += "\nGLOBAL RULES:\n"
+	full_prompt += "- Group similar tiles in clusters (no checkerboard patterns).\n"
+	full_prompt += "- Every NPC, building entrance, and transition must be on a walkable tile (tile 0).\n"
+	full_prompt += "- Buildings must sit on walkable ground, not on solid tiles.\n"
+	full_prompt += "- Reuse exact names for recurring characters (e.g., Nurse Joy) to enable sprite caching.\n"
+	full_prompt += "- Keep tile_types to 4-6 unique types maximum.\n"
+	full_prompt += "- Keep NPC count low: 2-4 for routes, 4-8 for towns, 1-3 for dungeons.\n"
+	full_prompt += "\nIMPORTANT: Output the JSON immediately. Do not think step-by-step. Do not explain your design choices. Just output the raw JSON object starting with { and ending with }.\n"
+
 	llm_client.generate_json(full_prompt, schema)
 
 func _on_llm_completed(data: Dictionary):
