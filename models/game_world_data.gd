@@ -14,7 +14,6 @@ extends Resource
 
 # Keep track of what has been generated for this world
 @export var zones: Array[RegionData] = [] # Node graph of zones
-@export var major_characters: Array[CharacterData] = []
 @export var moves: Array = [] # Array of Dicts: {"id": "...", "name": "...", "type": "...", "category": "...", "description": "..."}
 @export var pokedex: Array[PokemonData] = []
 
@@ -22,10 +21,6 @@ func to_dict() -> Dictionary:
 	var zones_dict = []
 	for z in zones:
 		zones_dict.append(z.to_dict())
-		
-	var chars_dict = []
-	for c in major_characters:
-		chars_dict.append(c.to_dict())
 		
 	var pokedex_dict = []
 	for p in pokedex:
@@ -43,7 +38,6 @@ func to_dict() -> Dictionary:
 		"convergence_point": convergence_point,
 		"resolution": resolution,
 		"zones": zones_dict,
-		"major_characters": chars_dict,
 		"moves": moves,
 		"pokedex": pokedex_dict
 	}

@@ -103,6 +103,30 @@ text = "Image Model:"
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="HSeparator6" type="HSeparator" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+
+[node name="HSeparator7" type="HSeparator" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+
+[node name="LocalOpenAILabel" type="Label" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+text = "Local OpenAI URL:"
+
+[node name="LocalOpenAIUrlEdit" type="LineEdit" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "http://localhost:8080"
+
+[node name="LocalOpenAIModelLabel" type="Label" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+text = "Local OpenAI Model:"
+
+[node name="LocalOpenAIModelEdit" type="LineEdit" parent="VBoxContainer/GridContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "default"
+
 [node name="Spacer" type="Control" parent="VBoxContainer"]
 layout_mode = 2
 size_flags_vertical = 3

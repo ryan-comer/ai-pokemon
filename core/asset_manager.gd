@@ -183,19 +183,6 @@ func load_game_world(id: String) -> GameWorldData:
 			zones_list.append(z)
 		world.zones = zones_list
 		
-		var chars_list: Array[CharacterData] = []
-		for cd in data.get("major_characters", []):
-			var c = CharacterData.new()
-			c.id = cd.get("id", "")
-			c.name = cd.get("name", "")
-			c.role = cd.get("role", "NPC")
-			c.motivation = cd.get("motivation", "")
-			c.flaw = cd.get("flaw", "")
-			c.dialog_tree = cd.get("dialog_tree", {})
-			c.location_id = cd.get("location_id", "")
-			chars_list.append(c)
-		world.major_characters = chars_list
-		
 		world.moves = data.get("moves", [])
 		
 		var pokedex_list: Array[PokemonData] = []

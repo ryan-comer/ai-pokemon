@@ -340,11 +340,5 @@ func _build_world_context() -> String:
 						names.append(b.name)
 					ctx += "Additional Buildings: " + ", ".join(names) + "\n"
 	
-	# Major characters
-	if not world.major_characters.is_empty():
-		ctx += "\n--- Major Characters ---\n"
-		for c in world.major_characters:
-			ctx += c.name + " (" + c.role + "): " + c.motivation + "\n"
-	
 	ctx += "=== END WORLD KNOWLEDGE ===\n"
 	return ctx
