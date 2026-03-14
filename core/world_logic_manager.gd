@@ -36,19 +36,73 @@ func _trigger_evaluation():
 	# Gather current zone context for the LLM
 	var zone_context = _build_zone_context(current_zone_id)
 	
+	# Build narrative context
+	var current_zone: RegionData = null
+	var next_zone: RegionData = null
+	for z in GameManager.current_world.zones:
+		if z.id == current_zone_id:
+			current_zone = z
+			break
+
+	if current_zone:
+		next_zone = _find_next_zone(current_zone)
+
 	var prompt = "You are the AI Game Master for a Pokemon-style RPG. Your role is to dynamically alter the game world to progress quests and create a compelling experience.\n\n"
-	prompt += "World Plot Summary: " + GameManager.current_world.plot_summary + "\n\n"
+
+	# World narrative context
+	prompt += "=== WORLD NARRATIVE ===\n"
+	prompt += "World: " + GameManager.current_world.name + "\n"
+	prompt += "Plot Summary: " + GameManager.current_world.plot_summary + "\n"
+	prompt += "Track A (Personal Quest): " + GameManager.current_world.track_a_personal_quest + "\n"
+	prompt += "Track B (Disruptor): " + GameManager.current_world.track_b_disruptor + "\n"
+	prompt += "Convergence Point: " + GameManager.current_world.convergence_point + "\n"
+	prompt += "Resolution: " + GameManager.current_world.resolution + "\n\n"
+
+	# Current zone narrative
+	prompt += "=== CURRENT ZONE ===\n"
+	prompt += "Zone: " + current_zone_id + "\n"
+	if current_zone:
+		prompt += "Name: " + current_zone.name + "\n"
+		prompt += "Narrative Purpose: " + current_zone.narrative_purpose + "\n"
+		prompt += "Apex Objective: " + current_zone.apex_objective + "\n"
+		prompt += "Validation Token: " + current_zone.validation_token + "\n"
+		if not current_zone.narrative_block.is_empty():
+			prompt += "NARRATIVE BLOCK (what should happen in this zone):\n" + current_zone.narrative_block + "\n"
+	prompt += "\n"
+
+	# Next zone narrative (for guiding progression)
+	if next_zone:
+		prompt += "=== NEXT ZONE ===\n"
+		prompt += "Zone ID: " + next_zone.id + "\n"
+		prompt += "Name: " + next_zone.name + "\n"
+		prompt += "Narrative Purpose: " + next_zone.narrative_purpose + "\n"
+		if not next_zone.narrative_block.is_empty():
+			prompt += "NARRATIVE BLOCK (what will happen there):\n" + next_zone.narrative_block + "\n"
+		prompt += "\n"
+
+	prompt += "=== GAME STATE ===\n"
 	prompt += "Current World State (JSON):\n" + JSON.stringify(world_state) + "\n\n"
 	prompt += "Active Quests: " + JSON.stringify(GameManager.current_save.active_quests) + "\n"
 	prompt += "Completed Quests: " + JSON.stringify(GameManager.current_save.completed_quests) + "\n\n"
 	prompt += "Player Party Pokemon IDs: " + JSON.stringify(GameManager.current_save.party_pokemon_ids) + "\n"
 	prompt += "Player Inventory: " + JSON.stringify(GameManager.current_save.inventory) + "\n\n"
-	prompt += "Current Zone: " + current_zone_id + "\n"
 	prompt += zone_context + "\n\n"
 	prompt += "Recent Events: " + events_to_process + "\n\n"
-	
+
 	prompt += "INSTRUCTIONS:\n"
-	prompt += "Based on the recent events and current world state, decide what changes to make. "
+	prompt += "Based on the recent events, current world state, and the zone's NARRATIVE BLOCK, decide what changes to make. "
+	prompt += "Your primary job is to guide the player through the story described in the narrative blocks. Use the narrative block as your script — make it come alive through quests, NPCs, objects, and events.\n\n"
+
+	prompt += "QUEST MANAGEMENT RULES (CRITICAL):\n"
+	prompt += "- The player MUST always have at least one main quest (is_main_quest=true) active at all times.\n"
+	prompt += "- When completing a main quest, you MUST simultaneously create a new main quest that advances the story to the next plot point in the narrative block.\n"
+	prompt += "- Side quests (is_main_quest=false) are optional and can be completed freely, but they should never replace the main quest.\n"
+	prompt += "- Follow the narrative block's plot points in order. Each main quest should correspond to the next story beat.\n"
+	prompt += "- When all plot points in the current zone's narrative block are complete, create a main quest that guides the player to the next zone"
+	if next_zone:
+		prompt += " (" + next_zone.name + ", zone_id: " + next_zone.id + ")"
+	prompt += ".\n\n"
+
 	prompt += "You MUST use the available tools to ensure the game world supports quest progression. For example:\n"
 	prompt += "- If a quest requires the player to talk to a specific NPC, make sure that NPC exists in the appropriate zone. If not, use 'create_npc' to add them.\n"
 	prompt += "- If a quest involves interacting with an object (terminal, switch, item on the ground), use 'create_object' to place it in the zone.\n"
@@ -58,7 +112,7 @@ func _trigger_evaluation():
 	prompt += "- If the player needs to travel to a different zone, use 'teleport_player'.\n\n"
 	prompt += "IMPORTANT: Check the existing entities in the current zone context before creating duplicates. Only create new entities when they don't already exist.\n"
 	prompt += "PLACEMENT RULES: When using create_npc, create_object, or create_building, you MUST place them on walkable tiles (not solid/wall tiles). Refer to the zone tilemap grid provided in the zone context. Tiles marked as solid (S) are walls or obstacles — only place entities on walkable (.) tiles. Stay within the grid bounds.\n\n"
-	
+
 	prompt += "AVAILABLE ACTIONS (use the exact type string in the actions array):\n"
 	prompt += "- 'show_starter_selection': Show the starter Pokemon selection screen. Use ONLY when the player has completed a quest about getting their first Pokemon AND their party is empty.\n"
 	prompt += "- 'create_npc': Create a new NPC in the current zone. Params: name (string), description (string), dialog (string), x (int, grid coord), y (int, grid coord), image_prompt (string, visual description for pixel art generation), goals (string), story_relevance (string), movement_type (string: 'static', 'wander', or 'spin'), wander_radius (int, in tiles, only if movement_type='wander').\n"
@@ -67,7 +121,7 @@ func _trigger_evaluation():
 	prompt += "- 'start_pokemon_battle': Start a pokemon battle. Params: pokemon_id (string, ID of a wild pokemon to fight) OR trainer_name (string) + trainer_pokemon_ids (array of string pokemon IDs for a trainer battle).\n"
 	prompt += "- 'give_item': Give an item to the player. Params: item_id (string), item_name (string), quantity (int).\n"
 	prompt += "- 'teleport_player': Teleport the player to a specific zone. Params: zone_id (string), x (int, grid coord), y (int, grid coord).\n\n"
-	
+
 	prompt += "Only include actions when conditions are clearly met. Do not repeat actions that have already been triggered.\n"
 	prompt += "Return state_updates, new quests, completed quest IDs, an optional notification, and the actions array.\n"
 	
@@ -80,13 +134,14 @@ func _trigger_evaluation():
 			},
 			"new_quests": {
 				"type": "array",
-				"description": "New quests to add. Objects with id, title, and description.",
+				"description": "New quests to add. IMPORTANT: There must always be at least one main quest active. When completing a main quest, always include a new main quest here.",
 				"items": {
 					"type": "object",
 					"properties": {
 						"id": {"type": "string"},
 						"title": {"type": "string"},
-						"description": {"type": "string"}
+						"description": {"type": "string"},
+						"is_main_quest": {"type": "boolean", "description": "true if this is a main story quest that advances the narrative, false if it is an optional side quest."}
 					}
 				}
 			},
@@ -225,6 +280,28 @@ func _build_zone_context(zone_id: String) -> String:
 		context = "(No zone context available)"
 	
 	return context
+
+func _find_next_zone(current_zone: RegionData) -> RegionData:
+	# Find the next zone by looking at connected_regions
+	# Prefer a connected zone the player hasn't visited yet (no completed quests referencing it)
+	var zones = GameManager.current_world.zones
+	var zone_index = -1
+	for i in range(zones.size()):
+		if zones[i].id == current_zone.id:
+			zone_index = i
+			break
+
+	# First try: connected regions in order
+	for cid in current_zone.connected_regions:
+		for z in zones:
+			if z.id == cid:
+				return z
+
+	# Fallback: next zone in array order
+	if zone_index >= 0 and zone_index + 1 < zones.size():
+		return zones[zone_index + 1]
+
+	return null
 
 func _on_llm_completed(response: Dictionary):
 	print("[WorldLogicManager] Evaluation completed!")

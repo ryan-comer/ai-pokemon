@@ -17,6 +17,7 @@ enum ZoneType { TOWN, ROUTE, DUNGEON }
 @export var quest_unit_diversion: String = ""
 @export var quest_unit_conflict: String = ""
 @export var quest_unit_resolution: String = ""
+@export var narrative_block: String = "" # Story plot points that happen in this zone
 @export var zone_type: ZoneType = ZoneType.ROUTE
 @export var connected_regions: Array[String] = [] # Node graph edges
 @export var base_level: int = 1
@@ -40,6 +41,7 @@ func to_dict() -> Dictionary:
 		"quest_unit_diversion": quest_unit_diversion,
 		"quest_unit_conflict": quest_unit_conflict,
 		"quest_unit_resolution": quest_unit_resolution,
+		"narrative_block": narrative_block,
 		"zone_type": zone_type,
 		"connected_regions": connected_regions,
 		"base_level": base_level,

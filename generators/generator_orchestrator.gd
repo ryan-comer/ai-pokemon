@@ -16,7 +16,7 @@ var current_world_data: GameWorldData
 var _pending_pokedex_images: Array[PokemonData] = []
 var _total_pokedex_images: int = 0
 
-enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_POKEDEX, WORLD_MOVES_BASE, WORLD_MOVES_ASSIGNMENTS, WORLD_MOVES_EFFECTS, WORLD_ZONES_ASSETS }
+enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_ZONE_NARRATIVES, WORLD_POKEDEX, WORLD_MOVES_BASE, WORLD_MOVES_ASSIGNMENTS, WORLD_MOVES_EFFECTS, WORLD_ZONES_ASSETS }
 var current_stage: GenerationStage = GenerationStage.NONE
 
 signal generation_stage_changed(stage: GenerationStage)
@@ -24,6 +24,14 @@ signal generation_stage_changed(stage: GenerationStage)
 var _pending_zones: Array[RegionData] = []
 var _total_zones: int = 0
 var _current_zone_generator: Node = null
+
+var _pending_narrative_zones: Array[RegionData] = []
+var _total_narrative_zones: int = 0
+var _current_narrative_zone_index: int = -1
+
+var _pending_effect_moves: Array = []
+var _total_effect_moves: int = 0
+var _current_effect_move_index: int = -1
 
 func _ready():
 	_setup_clients()
@@ -101,25 +109,9 @@ func generate_game_world(prompt: String):
 				"items": {"type": "STRING"}
 			},
 			"convergence_point": {"type": "STRING", "description": "The final area where the player's personal quest and the disruptor's plot converge, testing all learned mechanics."},
-			"resolution": {"type": "STRING", "description": "What does the world look like after the player succeeds?"},
-			"major_characters": {
-				"type": "ARRAY",
-				"description": "Create deep profiles for the main cast: Protagonist, Rival, Antagonist, and Key NPCs/Gym Leaders.",
-				"items": {
-					"type": "OBJECT",
-					"properties": {
-						"id": {"type": "STRING"},
-						"name": {"type": "STRING"},
-						"role": {"type": "STRING", "description": "e.g. Player, Rival, Gym Leader, Evil Team Boss"},
-						"motivation": {"type": "STRING", "description": "Their starting situation, drive, or twisted goal."},
-						"flaw": {"type": "STRING", "description": "Their fatal flaw or weakness."},
-						"description": {"type": "STRING"}
-					},
-					"required": ["id", "name", "role", "motivation", "flaw", "description"]
-				}
-			}
+			"resolution": {"type": "STRING", "description": "What does the world look like after the player succeeds?"}
 		},
-		"required": ["name", "description", "plot_summary", "track_a_personal_quest", "track_b_disruptor", "intersection_events", "convergence_point", "resolution", "major_characters"]
+		"required": ["name", "description", "plot_summary", "track_a_personal_quest", "track_b_disruptor", "intersection_events", "convergence_point", "resolution"]
 	}
 	
 	var system_prompt = """You are a Lead Narrative Designer and World Builder for a retro 2D monster-taming game. Your task is to generate a comprehensive, interconnected story bible. The output must be highly detailed, tying narrative progression directly to gameplay zones.
@@ -138,9 +130,6 @@ func _start_stage_2_zones():
 	generation_stage_changed.emit(current_stage)
 	
 	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
-	context += "Major Characters:\n"
-	for c in current_world_data.major_characters:
-		context += "- %s (%s): %s\n" % [c.name, c.role, c.dialog_tree.get("description", "")]
 		
 	var schema = {
 		"type": "OBJECT",
@@ -209,6 +198,107 @@ Use the supplied Quest Unit template to ensure players hit specific milestones t
 	
 	generation_progress.emit("Stage 2/4: Requesting World Zones...")
 	llm_client.generate_json(full_prompt, schema)
+
+# --- Stage 2b: Zone Narrative Blocks (one LLM call per zone) ---
+func _start_zone_narratives():
+	print("\n>>> Stage 2b: Zone Narrative Blocks\n")
+
+	current_stage = GenerationStage.WORLD_ZONE_NARRATIVES
+	generation_stage_changed.emit(current_stage)
+
+	_pending_narrative_zones = []
+	_pending_narrative_zones.append_array(current_world_data.zones)
+	_total_narrative_zones = _pending_narrative_zones.size()
+	_current_narrative_zone_index = -1
+
+	_generate_next_zone_narrative()
+
+func _generate_next_zone_narrative():
+	if _pending_narrative_zones.is_empty():
+		print("[Orchestrator] All zone narrative blocks generated.")
+		_start_stage_3_moves()
+		return
+
+	var zone = _pending_narrative_zones.pop_front()
+	_current_narrative_zone_index += 1
+	var current_num = _current_narrative_zone_index + 1
+
+	generation_progress.emit("Stage 2b: Generating narrative block %d/%d: %s..." % [current_num, _total_narrative_zones, zone.name])
+
+	# Build context: world narrative
+	var context = "=== WORLD NARRATIVE ===\n"
+	context += "Theme: %s\n" % current_world_data.theme_prompt
+	context += "Plot: %s\n" % current_world_data.plot_summary
+	context += "Track A (Personal Quest): %s\n" % current_world_data.track_a_personal_quest
+	context += "Track B (Disruptor): %s\n" % current_world_data.track_b_disruptor
+	context += "Intersection Events: %s\n" % ", ".join(current_world_data.intersection_events)
+	context += "Convergence Point: %s\n" % current_world_data.convergence_point
+	context += "Resolution: %s\n" % current_world_data.resolution
+
+	# List all zones for awareness of the full world
+	context += "\n=== ALL ZONES (in order) ===\n"
+	for z in current_world_data.zones:
+		var type_str = ["Town", "Route", "Dungeon"][z.zone_type]
+		context += "- %s (ID: %s, Type: %s): %s\n" % [z.name, z.id, type_str, z.description]
+
+	# Include narrative blocks from previously generated zones
+	var previous_zones_with_narratives: Array[RegionData] = []
+	for i in range(_current_narrative_zone_index):
+		previous_zones_with_narratives.append(current_world_data.zones[i])
+
+	if not previous_zones_with_narratives.is_empty():
+		context += "\n=== PREVIOUSLY GENERATED NARRATIVE BLOCKS ===\n"
+		for pz in previous_zones_with_narratives:
+			context += "\n--- %s (%s) ---\n%s\n" % [pz.name, pz.id, pz.narrative_block]
+
+	# Current zone details
+	context += "\n=== CURRENT ZONE TO GENERATE NARRATIVE FOR ===\n"
+	context += "Name: %s\n" % zone.name
+	context += "ID: %s\n" % zone.id
+	context += "Type: %s\n" % ["Town", "Route", "Dungeon"][zone.zone_type]
+	context += "Description: %s\n" % zone.description
+	context += "Narrative Purpose: %s\n" % zone.narrative_purpose
+	context += "Apex Objective: %s\n" % zone.apex_objective
+	context += "Validation Token: %s\n" % zone.validation_token
+	context += "Landmarks: %s\n" % ", ".join(zone.landmarks)
+	context += "Quest Unit: Introduction: %s | Barrier: %s | Diversion: %s | Conflict: %s | Resolution: %s\n" % [zone.quest_unit_introduction, zone.quest_unit_barrier, zone.quest_unit_diversion, zone.quest_unit_conflict, zone.quest_unit_resolution]
+
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"zone_id": {"type": "STRING", "description": "The exact ID of the zone."},
+			"narrative_block": {"type": "STRING", "description": "A detailed narrative block describing all the plot points, story beats, character interactions, and events that take place in this zone. This should flow naturally from previous zones and set up subsequent ones."}
+		},
+		"required": ["zone_id", "narrative_block"]
+	}
+
+	var system_prompt = """You are a Lead Narrative Designer for a retro 2D monster-taming game. Your task is to write a detailed narrative block for a single zone.
+
+This narrative block should describe:
+- What specific plot points happen in this zone
+- How the story progresses here (both Track A and Track B)
+- Key character moments, revelations, or turning points
+- How this zone's events connect to previous zones and set up what comes next
+- Any intersection events between the two narrative tracks that occur here
+
+The narrative should feel like a natural continuation of the story from previous zones. Do not repeat plot points already covered in earlier zones. Advance the story forward."""
+
+	var full_prompt = system_prompt + "\n\n" + context
+
+	llm_client.generate_json(full_prompt, schema)
+
+func _process_zone_narrative(data: Dictionary):
+	var zid = data.get("zone_id", "")
+	var narrative = data.get("narrative_block", "")
+
+	if zid != "":
+		for z in current_world_data.zones:
+			if z.id == zid:
+				z.narrative_block = narrative
+				print("[Orchestrator] Narrative block set for zone: %s" % z.name)
+				break
+
+	_generate_next_zone_narrative()
 
 # --- Stage 3: Pokedex ---
 func _start_stage_3_moves():
@@ -342,6 +432,8 @@ func _on_llm_completed(data: Dictionary):
 				_process_stage_1(data)
 			GenerationStage.WORLD_ZONES:
 				_process_stage_2(data)
+			GenerationStage.WORLD_ZONE_NARRATIVES:
+				_process_zone_narrative(data)
 			GenerationStage.WORLD_POKEDEX:
 				_process_stage_3(data)
 			GenerationStage.WORLD_MOVES_BASE:
@@ -385,17 +477,6 @@ func _process_stage_1(data: Dictionary):
 	current_world_data.intersection_events = dict_get_string_array(data, "intersection_events")
 	current_world_data.convergence_point = data.get("convergence_point", "")
 	current_world_data.resolution = data.get("resolution", "")
-	
-	var characters_data = data.get("major_characters", [])
-	for char_dict in characters_data:
-		var c = CharacterData.new()
-		c.id = char_dict.get("id", str(randi()))
-		c.name = char_dict.get("name", "")
-		c.role = char_dict.get("role", "NPC")
-		c.motivation = char_dict.get("motivation", "")
-		c.flaw = char_dict.get("flaw", "")
-		c.dialog_tree = {"description": dict_get(char_dict, "description", "")}
-		current_world_data.major_characters.append(c)
 		
 	_start_stage_2_zones()
 
@@ -424,8 +505,8 @@ func _process_stage_2(data: Dictionary):
 		z.zone_type = zone_dict.get("zone_type", RegionData.ZoneType.ROUTE) as RegionData.ZoneType
 		z.connected_regions = dict_get_string_array(zone_dict, "connected_regions")
 		current_world_data.zones.append(z)
-		
-	_start_stage_3_moves()
+
+	_start_zone_narratives()
 
 func _process_stage_3(data: Dictionary):
 	generation_progress.emit("Parsing Stage 3 Pokedex...")
@@ -551,58 +632,61 @@ func _process_stage_4b(data: Dictionary):
 			
 	_start_stage_4c_effects()
 
-# --- Stage 4c: Move Effects ---
+# --- Stage 4c: Move Effects (one LLM call per move) ---
 func _start_stage_4c_effects():
-	print("\n>>> Stage 4c: Move Effects Generation\n")
-	
+	print("\n>>> Stage 4c: Move Effects Generation (per-move)\n")
+
 	current_stage = GenerationStage.WORLD_MOVES_EFFECTS
 	generation_stage_changed.emit(current_stage)
-	
-	var context = "Moves List:\n"
-	for m in current_world_data.moves:
-		context += "- %s (ID: %s, Power: %s): %s\n" % [m.get("name", ""), m.get("id", ""), m.get("power", 0), m.get("description", "")]
-		
+
+	_pending_effect_moves = current_world_data.moves.duplicate()
+	_total_effect_moves = _pending_effect_moves.size()
+	_current_effect_move_index = -1
+
+	_generate_next_move_effect()
+
+func _generate_next_move_effect():
+	if _pending_effect_moves.is_empty():
+		_finish_stage_4c()
+		return
+
+	var move = _pending_effect_moves.pop_front()
+	_current_effect_move_index += 1
+	var current_num = _current_effect_move_index + 1
+
+	generation_progress.emit("Stage 4c: Generating effect %d/%d: %s..." % [current_num, _total_effect_moves, move.get("name", "?")])
+
 	var schema = {
 		"type": "OBJECT",
 		"properties": {
-			"move_effects": {
+			"move_id": {"type": "STRING", "description": "The exact ID of the move."},
+			"effects": {
 				"type": "ARRAY",
-				"description": "Array mapping each move ID to its mechanical effects.",
+				"description": "List of effects triggered by this move.",
 				"items": {
 					"type": "OBJECT",
 					"properties": {
-						"move_id": {"type": "STRING", "description": "The exact ID of the move."},
-						"effects": {
-							"type": "ARRAY",
-							"description": "List of effects triggered by this move.",
-							"items": {
-								"type": "OBJECT",
-								"properties": {
-									"trigger": {"type": "STRING", "description": "Allowed: 'on_hit', 'on_use', 'on_miss'"},
-									"condition": {
-										"type": "OBJECT",
-										"description": "Conditions for this effect. e.g. {'chance': 0.1} for 10% chance.",
-										"properties": {"chance": {"type": "NUMBER"}}
-									},
-									"action": {"type": "STRING", "description": "Allowed: 'deal_damage', 'apply_status', 'modify_stat', 'heal', 'recoil', 'lifesteal'"},
-									"target": {"type": "STRING", "description": "Allowed: 'enemy', 'self', 'all_enemies'"},
-									"status_type": {"type": "STRING", "description": "If action=apply_status. Allowed: 'burn', 'freeze', 'paralysis', 'poison', 'sleep', 'confusion', 'flinch'"},
-									"stat": {"type": "STRING", "description": "If action=modify_stat. Allowed: 'attack', 'defense', 'special_attack', 'special_defense', 'speed', 'accuracy', 'evasion'"},
-									"stages": {"type": "INTEGER", "description": "If action=modify_stat. e.g. 1, -1"},
-									"percent": {"type": "NUMBER", "description": "If action is heal, recoil, or lifesteal. A float between 0.0 and 1.0 representing percentage."}
-								},
-								"required": ["trigger", "action", "target"]
-							}
-						}
+						"trigger": {"type": "STRING", "description": "Allowed: 'on_hit', 'on_use', 'on_miss'"},
+						"condition": {
+							"type": "OBJECT",
+							"description": "Conditions for this effect. e.g. {'chance': 0.1} for 10% chance.",
+							"properties": {"chance": {"type": "NUMBER"}}
+						},
+						"action": {"type": "STRING", "description": "Allowed: 'deal_damage', 'apply_status', 'modify_stat', 'heal', 'recoil', 'lifesteal'"},
+						"target": {"type": "STRING", "description": "Allowed: 'enemy', 'self', 'all_enemies'"},
+						"status_type": {"type": "STRING", "description": "If action=apply_status. Allowed: 'burn', 'freeze', 'paralysis', 'poison', 'sleep', 'confusion', 'flinch'"},
+						"stat": {"type": "STRING", "description": "If action=modify_stat. Allowed: 'attack', 'defense', 'special_attack', 'special_defense', 'speed', 'accuracy', 'evasion'"},
+						"stages": {"type": "INTEGER", "description": "If action=modify_stat. e.g. 1, -1"},
+						"percent": {"type": "NUMBER", "description": "If action is heal, recoil, or lifesteal. A float between 0.0 and 1.0 representing percentage."}
 					},
-					"required": ["move_id", "effects"]
+					"required": ["trigger", "action", "target"]
 				}
 			}
 		},
-		"required": ["move_effects"]
+		"required": ["move_id", "effects"]
 	}
-	
-	var system_prompt = """You are an expert Pokemon game programmer. Given the list of new custom moves, your task is to generate the mechanical execution arrays (`effects`) for EVERY move.
+
+	var prompt = """You are an expert Pokemon game programmer. Generate the mechanical effects array for this single move.
 You MUST construct the "effects" array using ONLY the exact strings listed below. Do NOT invent new actions, targets, stats, or status types.
 
 ALLOWED ACTIONS: "deal_damage", "apply_status", "modify_stat", "heal", "recoil", "lifesteal"
@@ -612,41 +696,49 @@ ALLOWED STATUS TYPES: "burn", "freeze", "paralysis", "poison", "sleep", "confusi
 ALLOWED TRIGGERS: "on_use", "on_hit", "on_miss"
 
 EXAMPLES OF VALID EFFECTS ARRAYS:
-1. Basic Attack: 
+1. Basic Attack:
 [{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}]
 
-2. Attack with 30%% Burn Chance: 
+2. Attack with 30%% Burn Chance:
 [{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "condition": {"chance": 0.3}, "action": "apply_status", "target": "enemy", "status_type": "burn"}]
 
-3. Swords Dance (Attack +2): 
+3. Swords Dance (Attack +2):
 [{"trigger": "on_use", "action": "modify_stat", "target": "self", "stat": "attack", "stages": 2}]
 
-4. Giga Drain (Damage + Heal 50%% of damage dealt): 
+4. Giga Drain (Damage + Heal 50%% of damage dealt):
 [{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "lifesteal", "target": "self", "percent": 0.5}]
 
 5. Take Down (High damage + Recoil damage to self):
 [{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "recoil", "target": "self", "percent": 0.25}]
 
 6. Superpower (Huge damage, but lowers user's Attack and Defense):
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "attack", "stages": -1}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "defense", "stages": -1}]"""
-	
-	var full_prompt = system_prompt + "\n\n" + context
-	
-	generation_progress.emit("Stage 4c/4c: Requesting Move Mechanical Effects...")
-	llm_client.generate_json(full_prompt, schema)
+[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "attack", "stages": -1}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "defense", "stages": -1}]
+
+--- MOVE TO GENERATE EFFECTS FOR ---
+Name: %s
+ID: %s
+Type: %s
+Power: %s
+Accuracy: %s
+Description: %s
+""" % [move.get("name", ""), move.get("id", ""), move.get("type", ""), move.get("power", 0), move.get("accuracy", 100), move.get("description", "")]
+
+	llm_client.generate_json(prompt, schema)
 
 func _process_stage_4c(data: Dictionary):
-	generation_progress.emit("Parsing Stage 4c Move Effects...")
-	var effects_data = data.get("move_effects", [])
-	
-	for ed in effects_data:
-		var mid = ed.get("move_id", "")
-		var efs = ed.get("effects", [])
+	var mid = data.get("move_id", "")
+	var efs = data.get("effects", [])
+
+	if mid != "":
 		for i in range(current_world_data.moves.size()):
 			if current_world_data.moves[i].get("id", "") == mid:
 				current_world_data.moves[i]["effects"] = efs
 				break
-	
+
+	_generate_next_move_effect()
+
+func _finish_stage_4c():
+	generation_progress.emit("All move effects generated!")
 	_total_pokedex_images = _pending_pokedex_images.size()
 	if _total_pokedex_images > 0:
 		_process_next_image()

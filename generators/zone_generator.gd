@@ -21,6 +21,10 @@ var current_tile_id: String = ""
 var current_building_id: String = ""
 var current_npc: NpcData = null
 
+var _base_prompt: String = ""
+var _metadata_result: Dictionary = {}
+var _awaiting_grid: bool = false
+
 func _ready():
 	_setup_clients()
 
@@ -39,23 +43,106 @@ func generate_zone(region: RegionData, world: GameWorldData = null):
 	current_region = region
 	current_zone_data = ZoneGenerationData.new()
 	current_zone_data.zone_id = region.id
-	
-	progress_update.emit("Structuring zone layout via AI...")
-	
-	var schema = {
+	_awaiting_grid = false
+
+	progress_update.emit("Generating zone metadata via AI...")
+
+	if world == null:
+		world = GameManager.current_world
+	generation_world = world
+
+	_base_prompt = _build_zone_prompt(region, world)
+
+	var metadata_schema = _build_metadata_schema()
+	llm_client.generate_json(_base_prompt, metadata_schema)
+
+func _build_zone_prompt(region: RegionData, world: GameWorldData) -> String:
+	var system_prompt = "You are a level design data generator. You receive a zone spec and emit a single JSON object. You do not explain, plan, or comment. You do not say 'Here is', 'Sure', 'Certainly', or any preamble. You emit only the JSON object and nothing else."
+	var full_prompt = system_prompt + "\n\nSPEC:\nZone Name: %s\nZone Type (0=Town,1=Route,2=Dungeon): %d\nDescription: %s\n" % [region.name, region.zone_type, region.description]
+
+	if world:
+		full_prompt += "\n--- WORLD CONTEXT ---\n"
+		full_prompt += "User Prompt Theme: " + world.theme_prompt + "\n"
+		full_prompt += "World Premise: " + world.description + "\n"
+		full_prompt += "Plot Summary: " + world.plot_summary + "\n"
+		full_prompt += "---------------------\n\n"
+
+	if region.connected_regions.size() > 0:
+		# Determine grid dimensions for coordinate guidance
+		var max_x: int = 24
+		var max_y: int = 24
+		match region.zone_type:
+			0: max_x = 24; max_y = 24
+			1: max_x = 15; max_y = 39
+			2: max_x = 34; max_y = 34
+
+		full_prompt += "CONNECTED ZONES — you MUST place one exit/transition for each:\n"
+		var edge_index := 0
+		var edges = ["left", "right", "top", "bottom"]
+		for cid in region.connected_regions:
+			var cname = cid
+			if world:
+				for z in world.zones:
+					if z.id == cid:
+						cname = "%s (%s)" % [z.name, cid]
+						break
+			var edge = edges[edge_index % edges.size()]
+			var suggested_pos := ""
+			match edge:
+				"left": suggested_pos = "x=0, y=%d" % (max_y / 2)
+				"right": suggested_pos = "x=%d, y=%d" % [max_x, max_y / 2]
+				"top": suggested_pos = "x=%d, y=0" % (max_x / 2)
+				"bottom": suggested_pos = "x=%d, y=%d" % [max_x / 2, max_y]
+			full_prompt += "  - %s → place exit on the %s edge (suggested: %s). The tile at this position MUST be walkable '0' with a clear path inward.\n" % [cname, edge, suggested_pos]
+			edge_index += 1
+		full_prompt += "\n"
+
+	full_prompt += "Make sure the walkable ground tile is '0'.\n"
+	full_prompt += "GLOBAL RULE - Organic Tile Clustering: You MUST group similar tiles together. Water should form continuous ponds, trees should form thick groves, and tall grass should generate in large contiguous patches. Strictly avoid 'checkerboard' or noisy, randomized individual tile placements.\n"
+	full_prompt += "GLOBAL RULE - Reachability: Every single walkable area, building entrance, NPC, and transition MUST be fully accessible to the player. Do NOT create solid walls (trees, rocks, etc.) that completely block off sections of the map, trap the player, or prevent them from reaching exits and points of interest. Furthermore, buildings MUST NEVER be placed on top of or clipping into solid tiles (like trees, mountains, or fences); their footprints and entrances must be completely sitting on walkable paths or clear ground.\n\n"
+
+	if region.zone_type == 0:
+		full_prompt += "TOWN DESIGN (Zone Type 0):\n"
+		full_prompt += "- Grid Size: EXACTLY 25 columns x 25 rows. All coordinates must be within 0-24.\n"
+		full_prompt += "- Boundaries: The entire outer perimeter must be walled off with a thick border of solid tiles (trees, mountains, or fences).\n"
+		full_prompt += "- Paths First: Generate a clear, connected network of path tiles (brick/gravel) that lead from the zone transitions to the center of town.\n"
+		full_prompt += "- Building Placement: Cluster 3 to 5 'buildings' logically along these paths. You MUST include a PokeCenter and a PokeMart. Key buildings like the PokeCenter and PokeMart should be highly accessible near the center or entrance. Ensure building footprints fit logically. In their image_prompts, PokeCenters MUST have a distinct red roof and white walls. PokeMarts MUST have a distinct blue roof and white walls.\n"
+		full_prompt += "- Safe Zones: Strictly forbid is_encounter_tile = true (tall grass/deep water) inside the main town area.\n"
+	elif region.zone_type == 1:
+		full_prompt += "ROUTE DESIGN (Zone Type 1):\n"
+		full_prompt += "- Grid Size: EXACTLY 16 columns x 40 rows. All coordinates must be within x:0-15, y:0-39.\n"
+		full_prompt += "- Guided Linearity: Create a winding main path connecting the entrance transition to the exit transition. Do not make it a straight line.\n"
+		full_prompt += "- Choke Points: Use natural obstacles (clusters of trees, rock formations, or water) to break up the space and create choke points.\n"
+		full_prompt += "- The Tall Grass Tax: Place large, organic-looking blocks of is_encounter_tile = true (tall grass) that intentionally block the most direct path, forcing the player to walk through them to progress. Avoid scattering single, isolated grass tiles.\n"
+	elif region.zone_type == 2:
+		full_prompt += "DUNGEON DESIGN (Zone Type 2):\n"
+		full_prompt += "- Grid Size: EXACTLY 35 columns x 35 rows. All coordinates must be within 0-34.\n"
+		full_prompt += "- Structure: Create a maze-like layout using claustrophobic borders (cave walls or dense thickets).\n"
+		full_prompt += "- Exploration: Build a main critical path that leads to the transitions, but include 2 to 3 deliberate dead-end branches designed for NPC placements or future loot.\n"
+		full_prompt += "- Hostile Ground: The majority of the walkable floor should be flagged as is_encounter_tile = true.\n"
+
+	full_prompt += "\nNPC GENERATION RULES:\n"
+	full_prompt += "- Populate the zone's 'npcs' array with characters relevant to the narrative and location.\n"
+	full_prompt += "- Populate building 'npcs' arrays with specific indoor characters like Nurse Joy in PokeCenters or clerks in PokeMarts.\n"
+	full_prompt += "- CACHING RULE: If an NPC is a recurring character (like Nurse Joy) or a Major Character explicitly listed in the World Context, you MUST use their EXACT identical 'name'. We use this to cache their sprite between zones. Do not invent new names for them.\n"
+	full_prompt += "- Ensure each NPC's 'dialog' reflects the current narrative state, hints at the Apex Objective, or provides lore.\n"
+
+	full_prompt += "\nOUTPUT RULES (read carefully):\n"
+	full_prompt += "- Output the JSON object immediately. Do not think step-by-step. Do not explain your choices.\n"
+	full_prompt += "- Do not include any text before or after the JSON.\n"
+	full_prompt += "- Do not use markdown code fences (no ```json).\n"
+	full_prompt += "- Your response must start with the character { and end with the character }.\n"
+	full_prompt += "\nBegin your response now with: {\"tile_types\": ["
+
+	return full_prompt
+
+func _build_metadata_schema() -> Dictionary:
+	return {
 		"type": "OBJECT",
 		"properties": {
-			"grid": {
-				"type": "ARRAY",
-				"description": "2D array (list of lists) of integers representing the map grid.",
-				"items": {
-					"type": "ARRAY",
-					"items": {"type": "INTEGER"}
-				}
-			},
 			"tile_types": {
 				"type": "ARRAY",
-				"description": "List of all unique tiles found in the grid.",
+				"description": "List of all unique tile types that will be used in the grid. Define these first so you can reference them by ID when building the grid later.",
 				"items": {
 					"type": "OBJECT",
 					"properties": {
@@ -144,77 +231,45 @@ func generate_zone(region: RegionData, world: GameWorldData = null):
 				}
 			}
 		},
-		"required": ["grid", "tile_types", "npcs", "transitions"]
+		"required": ["tile_types", "npcs", "transitions"]
 	}
-	
-	var system_prompt = "You are a level designer. Output ONLY a single JSON object — no explanation, no thinking, no markdown code fences, no commentary before or after. Start your response with { and end with }."
-	var full_prompt = system_prompt + "\n\nGenerate the JSON tilemap for this zone:\nZone: %s | Type: %s | Description: %s\n" % [region.name, ["Town", "Route", "Dungeon"][region.zone_type], region.description]
 
-	if world == null:
-		world = GameManager.current_world
-	generation_world = world
-
-	if world:
-		full_prompt += "\nWorld: %s\nPlot: %s\n" % [world.description, world.plot_summary]
-		if world.major_characters.size() > 0:
-			full_prompt += "Key Characters: "
-			var char_parts = []
-			for c in world.major_characters:
-				char_parts.append(c.name + " (" + c.role + ")")
-			full_prompt += ", ".join(char_parts) + "\n"
-
-	if region.connected_regions.size() > 0:
-		full_prompt += "\nConnected regions (MUST have transitions for each): " + ", ".join(region.connected_regions) + "\n"
-
-	# Grid size instructions per zone type
-	if region.zone_type == 0:
-		full_prompt += "\nTOWN RULES:\n"
-		full_prompt += "- Grid: 20x20 (20 rows, each row has 20 integers)\n"
-		full_prompt += "- Tile 0 = walkable ground. Surround the perimeter with solid border tiles.\n"
-		full_prompt += "- Place 3-5 buildings along paths. Include a PokeCenter (red roof, white walls) and PokeMart (blue roof, white walls).\n"
-		full_prompt += "- No encounter tiles inside town. All NPCs/buildings/transitions must be reachable.\n"
-	elif region.zone_type == 1:
-		full_prompt += "\nROUTE RULES:\n"
-		full_prompt += "- Grid: 30x14 (30 rows of 14 columns) — a tall vertical corridor.\n"
-		full_prompt += "- Tile 0 = walkable ground. Create a winding path from the top edge to the bottom edge.\n"
-		full_prompt += "- IMPORTANT: All zone transitions (exits) MUST be placed on the NORTH edge (y=0) or SOUTH edge (y=29). The player travels north/south along routes.\n"
-		full_prompt += "- Place large patches of encounter tiles (tall grass) along and blocking the direct path.\n"
-		full_prompt += "- Use tree/rock clusters as obstacles. All transitions must be reachable.\n"
-	elif region.zone_type == 2:
-		full_prompt += "\nDUNGEON RULES:\n"
-		full_prompt += "- Grid: 25x25 (25 rows of 25 integers)\n"
-		full_prompt += "- Tile 0 = walkable ground. Create maze-like corridors with cave walls.\n"
-		full_prompt += "- Most walkable floor should be encounter tiles. Include 2-3 dead-end branches.\n"
-		full_prompt += "- All transitions must be reachable via the main path.\n"
-
-	full_prompt += "\nGLOBAL RULES:\n"
-	full_prompt += "- Group similar tiles in clusters (no checkerboard patterns).\n"
-	full_prompt += "- Every NPC, building entrance, and transition must be on a walkable tile (tile 0).\n"
-	full_prompt += "- Buildings must sit on walkable ground, not on solid tiles.\n"
-	full_prompt += "- Reuse exact names for recurring characters (e.g., Nurse Joy) to enable sprite caching.\n"
-	full_prompt += "- Keep tile_types to 4-6 unique types maximum.\n"
-	full_prompt += "- Keep NPC count low: 2-4 for routes, 4-8 for towns, 1-3 for dungeons.\n"
-	full_prompt += "\nIMPORTANT: Output the JSON immediately. Do not think step-by-step. Do not explain your design choices. Just output the raw JSON object starting with { and ending with }.\n"
-
-	llm_client.generate_json(full_prompt, schema)
+func _build_grid_schema() -> Dictionary:
+	return {
+		"type": "OBJECT",
+		"properties": {
+			"grid": {
+				"type": "ARRAY",
+				"description": "Array of strings, one string per row. Each character is a single-digit tile ID (0-9). Example row: '000111020'. All rows MUST be the same length.",
+				"items": {"type": "STRING"}
+			}
+		},
+		"required": ["grid"]
+	}
 
 func _on_llm_completed(data: Dictionary):
-	progress_update.emit("Parsing zone layout...")
-	current_zone_data.grid = data.get("grid", [])
-	
+	if not _awaiting_grid:
+		_on_metadata_completed(data)
+	else:
+		_on_grid_completed(data)
+
+func _on_metadata_completed(data: Dictionary):
+	progress_update.emit("Parsing zone metadata...")
+	_metadata_result = data
+
 	current_zone_data.tile_dictionary = {}
 	var tile_types = data.get("tile_types", [])
 	for t in tile_types:
 		var t_id = t.get("id", "")
 		if t_id != "":
 			current_zone_data.tile_dictionary[t_id] = t
-			
+
 	var parsed_npcs = _parse_npcs(data.get("npcs", []))
 	for n in parsed_npcs:
 		current_zone_data.npcs.append(n)
-		
+
 	current_zone_data.transitions = data.get("transitions", [])
-	
+
 	var b_list: Array[BuildingData] = []
 	for bd in data.get("buildings", []):
 		var b = BuildingData.new()
@@ -227,27 +282,123 @@ func _on_llm_completed(data: Dictionary):
 		b.entrance_dir = bd.get("entrance_dir", "bottom")
 		b.image_prompt = bd.get("image_prompt", "")
 		b.interior_zone_id = "interior_" + current_zone_data.zone_id + "_" + b.id
-		
+
 		var b_npcs = _parse_npcs(bd.get("npcs", []))
 		for n in b_npcs:
 			b.npcs.append(n)
-			
+
 		b_list.append(b)
 	current_zone_data.buildings = b_list
-	
+
+	# Now request the grid as a second LLM call, providing the metadata as context
+	progress_update.emit("Generating tilemap grid via AI...")
+	_awaiting_grid = true
+
+	# Determine grid dimensions from zone type
+	var grid_w: int = 25
+	var grid_h: int = 25
+	match current_region.zone_type:
+		0: # Town
+			grid_w = 25; grid_h = 25
+		1: # Route
+			grid_w = 16; grid_h = 40
+		2: # Dungeon
+			grid_w = 35; grid_h = 35
+
+	var grid_prompt = "You are a tilemap generator function. You take a spec and emit a JSON object. You do not explain, plan, or comment. You do not say 'Here is', 'Sure', 'Certainly', or any preamble. You emit only the JSON object and nothing else.\n\nSPEC: Generate a tilemap grid for a 2D RPG zone. Each row is a string of exactly %d single-digit tile IDs. The grid has exactly %d rows.\n\n" % [grid_w, grid_h]
+
+	grid_prompt += "TILE LEGEND:\n"
+	# Build lists of solid, walkable, and encounter tile IDs for the example guidance
+	var solid_ids: Array = []
+	var walkable_ids: Array = []
+	var encounter_ids: Array = []
+	for t in tile_types:
+		var props = []
+		if t.get("is_solid", false):
+			props.append("SOLID/wall")
+			solid_ids.append(t.get("id", ""))
+		elif t.get("is_encounter_tile", false):
+			props.append("walkable, ENCOUNTER")
+			encounter_ids.append(t.get("id", ""))
+		else:
+			props.append("walkable")
+			walkable_ids.append(t.get("id", ""))
+		grid_prompt += "  %s = %s [%s]\n" % [t.get("id", "?"), t.get("name", "?"), ", ".join(props)]
+
+	grid_prompt += "\nFIXED POSITIONS (column x, row y — these tiles MUST be walkable '0'):\n"
+	for bd in data.get("buildings", []):
+		grid_prompt += "  Building '%s': top-left col %d row %d, size %dx%d — clear walkable ground at entrance (row %d)\n" % [bd.get("name", "?"), bd.get("grid_x", 0), bd.get("grid_y", 0), bd.get("width_tiles", 3), bd.get("height_tiles", 3), bd.get("grid_y", 0) + bd.get("height_tiles", 3)]
+	for n in data.get("npcs", []):
+		grid_prompt += "  NPC '%s': col %d row %d\n" % [n.get("name", "?"), n.get("x", 0), n.get("y", 0)]
+
+	grid_prompt += "\nZONE EXITS (the player walks off the edge here — these MUST be walkable '0' with a path leading inward):\n"
+	for tr in data.get("transitions", []):
+		var target_name = str(tr.get("target_zone_id", "?"))
+		if generation_world:
+			for z in generation_world.zones:
+				if z.id == target_name:
+					target_name = "%s (%s)" % [z.name, z.id]
+					break
+		var tx: int = tr.get("x", 0)
+		var ty: int = tr.get("y", 0)
+		var edge_desc = ""
+		if tx == 0:
+			edge_desc = "LEFT edge"
+		elif tx >= grid_w - 1:
+			edge_desc = "RIGHT edge"
+		elif ty == 0:
+			edge_desc = "TOP edge"
+		elif ty >= grid_h - 1:
+			edge_desc = "BOTTOM edge"
+		else:
+			edge_desc = "at edge"
+		grid_prompt += "  Exit to %s: col %d row %d (%s) — leave a gap in the border here!\n" % [target_name, tx, ty, edge_desc]
+
+	grid_prompt += "\nZone: %s (%s)\nDescription: %s\n\n" % [current_region.name, ["Town", "Route", "Dungeon"][current_region.zone_type], current_region.description]
+
+	grid_prompt += "RULES: Use all tile types from the legend. "
+	if solid_ids.size() > 0:
+		grid_prompt += "Border the outer edge with solid tiles (%s). " % ", ".join(solid_ids)
+	grid_prompt += "Connect all fixed positions with walkable paths. Group similar tiles in clusters. "
+	grid_prompt += "Each row = exactly %d characters. Exactly %d rows total.\n\n" % [grid_w, grid_h]
+	grid_prompt += "Begin your response now with: {\"grid\": [\""
+
+	var grid_schema = _build_grid_schema()
+	llm_client.generate_json(grid_prompt, grid_schema)
+
+func _on_grid_completed(data: Dictionary):
+	progress_update.emit("Parsing tilemap grid...")
+	_awaiting_grid = false
+
+	# Parse string rows into integer arrays: "00112" -> [0, 0, 1, 1, 2]
+	var raw_grid = data.get("grid", [])
+	var parsed_grid: Array = []
+	for row in raw_grid:
+		if typeof(row) == TYPE_STRING:
+			var int_row: Array = []
+			for i in range(row.length()):
+				var ch = row.substr(i, 1)
+				int_row.append(int(ch))
+			parsed_grid.append(int_row)
+		elif typeof(row) == TYPE_ARRAY:
+			# Fallback: LLM returned integer arrays anyway
+			parsed_grid.append(row)
+	current_zone_data.grid = parsed_grid
+
+	# Now proceed with image generation
 	pending_tiles = current_zone_data.tile_dictionary.keys()
-	
+
 	pending_buildings.clear()
 	for b in current_zone_data.buildings:
 		pending_buildings.append(b.id)
-		
+
 	pending_npcs.clear()
 	pending_npcs.append_array(current_zone_data.npcs)
 	for b in current_zone_data.buildings:
 		pending_npcs.append_array(b.npcs)
-		
+
 	generated_images.clear()
-	
+
 	if pending_tiles.size() > 0:
 		_process_next_tile()
 	elif pending_buildings.size() > 0:

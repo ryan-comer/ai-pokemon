@@ -44,19 +44,7 @@ func _populate_tree():
 	story_content += "[b]Resolution:[/b]\n%s" % world.resolution
 	story_root.set_metadata(0, story_content)
 	
-	# 2. Characters
-	var chars_root = data_tree.create_item(root)
-	chars_root.set_text(0, "Major Characters")
-	for c in world.major_characters:
-		var char_item = data_tree.create_item(chars_root)
-		char_item.set_text(0, c.name)
-		var char_content = "[color=#4a90e2][b]%s[/b][/color]\n[b]Role:[/b] %s\n\n" % [c.name, c.role]
-		char_content += "[b]Motivation:[/b]\n%s\n\n" % c.motivation
-		char_content += "[b]Fatal Flaw:[/b]\n%s\n\n" % c.flaw
-		char_content += "[b]Description:[/b]\n%s" % c.dialog_tree.get("description", "No description provided.")
-		char_item.set_metadata(0, char_content)
-	
-	# 3. Zones & Connections
+	# 2. Zones & Connections
 	var zones_root = data_tree.create_item(root)
 	zones_root.set_text(0, "Zones Graph")
 	var map_pokemon = _map_pokemon_data(world.pokedex)
