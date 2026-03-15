@@ -59,6 +59,10 @@ func _populate_tree():
 		z_content += "[b]Type:[/b] %s\n\n" % type_str
 		z_content += "[b]Description:[/b]\n%s\n\n" % z.description
 		z_content += "[b]Narrative Purpose:[/b]\n%s\n\n" % z.narrative_purpose
+
+		if not z.narrative_block.is_empty():
+			z_content += "[color=#cc99ff][b]Narrative Block:[/b][/color]\n%s\n\n" % z.narrative_block
+
 		z_content += "[b]Apex Objective:[/b]\n%s\n\n" % z.apex_objective
 		z_content += "[b]Validation Token:[/b]\n%s\n\n" % z.validation_token
 		

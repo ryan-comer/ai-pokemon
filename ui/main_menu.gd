@@ -2,6 +2,7 @@ extends Control
 
 @onready var theme_prompt = $VBoxContainer/HBoxContainer/ThemePrompt
 @onready var generate_world_button = $VBoxContainer/HBoxContainer/GenerateWorldButton
+@onready var stop_resume_button = $VBoxContainer/HBoxContainer/StopResumeButton
 @onready var status_label = $VBoxContainer/StatusLabel
 @onready var world_list = $VBoxContainer/WorldList
 @onready var start_world_button = $VBoxContainer/HBoxContainer2/StartWorldButton
@@ -16,6 +17,7 @@ var selected_world: GameWorldData
 
 func _ready():
 	generate_world_button.pressed.connect(_on_generate_world_pressed)
+	stop_resume_button.pressed.connect(_on_stop_resume_pressed)
 	start_world_button.pressed.connect(_on_start_world_pressed)
 	pokedex_button.pressed.connect(_on_pokedex_pressed)
 	test_combat_button.pressed.connect(_on_test_combat_pressed)
@@ -23,10 +25,12 @@ func _ready():
 	delete_world_button.pressed.connect(_on_delete_world_pressed)
 	settings_button.pressed.connect(_on_settings_pressed)
 	world_list.item_selected.connect(_on_world_selected)
-	
+
 	AIOperations.generation_progress.connect(_on_generation_progress)
 	AIOperations.world_generated.connect(_on_world_generated)
 	AIOperations.error_occurred.connect(_on_error_occurred)
+	AIOperations.generation_paused.connect(_on_generation_paused)
+	AIOperations.generation_resumed.connect(_on_generation_resumed)
 	
 	_load_existing_worlds()
 
@@ -40,10 +44,24 @@ func _load_existing_worlds():
 func _on_generate_world_pressed():
 	if theme_prompt.text.is_empty():
 		return
-		
+
 	generate_world_button.disabled = true
+	stop_resume_button.disabled = false
+	stop_resume_button.text = "Stop"
 	start_world_button.disabled = true
 	AIOperations.generate_game_world(theme_prompt.text)
+
+func _on_stop_resume_pressed():
+	if AIOperations.is_paused():
+		AIOperations.resume_generation()
+	else:
+		AIOperations.stop_generation()
+
+func _on_generation_paused():
+	stop_resume_button.text = "Resume"
+
+func _on_generation_resumed():
+	stop_resume_button.text = "Stop"
 
 func _on_generation_progress(msg: String):
 	status_label.text = msg
@@ -51,13 +69,17 @@ func _on_generation_progress(msg: String):
 func _on_world_generated(world: GameWorldData):
 	status_label.text = "World Generated: " + world.name
 	generate_world_button.disabled = false
-	
+	stop_resume_button.disabled = true
+	stop_resume_button.text = "Stop"
+
 	AssetManager.save_game_world(world)
 	_load_existing_worlds()
 
 func _on_error_occurred(msg: String):
 	status_label.text = "Error: " + msg
 	generate_world_button.disabled = false
+	stop_resume_button.disabled = true
+	stop_resume_button.text = "Stop"
 
 func _on_world_selected(index: int):
 	selected_world = worlds[index]

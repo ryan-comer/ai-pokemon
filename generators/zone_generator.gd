@@ -24,6 +24,12 @@ var current_npc: NpcData = null
 var _base_prompt: String = ""
 var _metadata_result: Dictionary = {}
 var _awaiting_grid: bool = false
+var _awaiting_building_interiors: bool = false
+var _pending_interior_buildings: Array[BuildingData] = []
+var _total_interior_buildings: int = 0
+var _current_interior_building: BuildingData = null
+var pending_objects: Array[ObjectData] = []
+var current_object: ObjectData = null
 
 func _ready():
 	_setup_clients()
@@ -65,7 +71,19 @@ func _build_zone_prompt(region: RegionData, world: GameWorldData) -> String:
 		full_prompt += "User Prompt Theme: " + world.theme_prompt + "\n"
 		full_prompt += "World Premise: " + world.description + "\n"
 		full_prompt += "Plot Summary: " + world.plot_summary + "\n"
+		full_prompt += "Track A (Personal Quest): " + world.track_a_personal_quest + "\n"
+		full_prompt += "Track B (Disruptor): " + world.track_b_disruptor + "\n"
 		full_prompt += "---------------------\n\n"
+
+	full_prompt += "--- ZONE NARRATIVE ---\n"
+	full_prompt += "Narrative Purpose: " + region.narrative_purpose + "\n"
+	full_prompt += "Apex Objective: " + region.apex_objective + "\n"
+	full_prompt += "Validation Token: " + region.validation_token + "\n"
+	if not region.narrative_block.is_empty():
+		full_prompt += "Narrative Block (what happens in this zone):\n" + region.narrative_block + "\n"
+	full_prompt += "Quest Unit: Introduction: %s | Barrier: %s | Diversion: %s | Conflict: %s | Resolution: %s\n" % [region.quest_unit_introduction, region.quest_unit_barrier, region.quest_unit_diversion, region.quest_unit_conflict, region.quest_unit_resolution]
+	full_prompt += "Landmarks: " + ", ".join(region.landmarks) + "\n"
+	full_prompt += "---------------------\n\n"
 
 	if region.connected_regions.size() > 0:
 		# Determine grid dimensions for coordinate guidance
@@ -122,10 +140,15 @@ func _build_zone_prompt(region: RegionData, world: GameWorldData) -> String:
 		full_prompt += "- Hostile Ground: The majority of the walkable floor should be flagged as is_encounter_tile = true.\n"
 
 	full_prompt += "\nNPC GENERATION RULES:\n"
-	full_prompt += "- Populate the zone's 'npcs' array with characters relevant to the narrative and location.\n"
-	full_prompt += "- Populate building 'npcs' arrays with specific indoor characters like Nurse Joy in PokeCenters or clerks in PokeMarts.\n"
+	full_prompt += "- Populate the zone's 'npcs' array with characters standing OUTSIDE in the zone. Building interiors are generated separately.\n"
 	full_prompt += "- CACHING RULE: If an NPC is a recurring character (like Nurse Joy) or a Major Character explicitly listed in the World Context, you MUST use their EXACT identical 'name'. We use this to cache their sprite between zones. Do not invent new names for them.\n"
 	full_prompt += "- Ensure each NPC's 'dialog' reflects the current narrative state, hints at the Apex Objective, or provides lore.\n"
+
+	full_prompt += "\nOBJECT GENERATION RULES:\n"
+	full_prompt += "- Populate the zone's 'objects' array with interactable inanimate things in the zone.\n"
+	full_prompt += "- Examples: signs with directions, notice boards, boulders blocking paths, treasure chests, terminals, switches, or lore items.\n"
+	full_prompt += "- Each object has an 'interaction_prompt' which is the text shown when the player interacts with it.\n"
+	full_prompt += "- Place objects on walkable tiles. Objects should be thematically appropriate for the zone.\n"
 
 	full_prompt += "\nOUTPUT RULES (read carefully):\n"
 	full_prompt += "- Output the JSON object immediately. Do not think step-by-step. Do not explain your choices.\n"
@@ -179,7 +202,7 @@ func _build_metadata_schema() -> Dictionary:
 			},
 			"buildings": {
 				"type": "ARRAY",
-				"description": "Optional list of distinct buildings placed on top of the grid.",
+				"description": "List of distinct buildings placed on top of the grid. Towns MUST include a PokeCenter and PokeMart at minimum. Routes and Dungeons may have 0-1 buildings.",
 				"items": {
 					"type": "OBJECT",
 					"properties": {
@@ -190,31 +213,26 @@ func _build_metadata_schema() -> Dictionary:
 						"grid_x": {"type": "INTEGER", "description": "Top-left X coordinate of the building's footprint on the grid"},
 						"grid_y": {"type": "INTEGER", "description": "Top-left Y coordinate of the building's footprint on the grid"},
 						"entrance_dir": {"type": "STRING", "description": "Which side is the door on? MUST be 'bottom' (south-facing) for all buildings."},
-						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade. The building MUST be drawn from a front-facing perspective where the entrance is clearly visible on the south/bottom wall."},
-						"npcs": {
-							"type": "ARRAY",
-							"description": "List of NPCs inside this building (e.g., receptionists, shopkeepers, residents).",
-							"items": {
-								"type": "OBJECT",
-								"properties": {
-									"id": {"type": "STRING"},
-									"name": {"type": "STRING"},
-									"description": {"type": "STRING", "description": "Visual and narrative description of this NPC."},
-									"dialog": {"type": "STRING", "description": "What they say when spoken to."},
-									"goals": {"type": "STRING", "description": "What this NPC hopes to achieve or what their motivation is."},
-									"relationships": {"type": "STRING", "description": "Their relationship to other characters, factions, or the world."},
-									"story_relevance": {"type": "STRING", "description": "How they connect to the main plot or the current zone's narrative."},
-									"x": {"type": "INTEGER", "description": "Relative interior X coordinate (rough estimate)"},
-									"y": {"type": "INTEGER", "description": "Relative interior Y coordinate (rough estimate)"},
-									"movement_type": {"type": "STRING", "description": "Allowed: 'static', 'wander', 'spin'"},
-									"wander_radius": {"type": "INTEGER"},
-									"sprite_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art trainer sprite. Character must have black outline."}
-								},
-								"required": ["id", "name", "description", "dialog", "goals", "relationships", "story_relevance", "x", "y", "movement_type", "wander_radius", "sprite_prompt"]
-							}
-						}
+						"image_prompt": {"type": "STRING", "description": "Visual 2D top-down RPG pixel art prompt for the building facade. The building MUST be drawn from a front-facing perspective where the entrance is clearly visible on the south/bottom wall."}
 					},
-					"required": ["id", "name", "width_tiles", "height_tiles", "grid_x", "grid_y", "entrance_dir", "image_prompt", "npcs"]
+					"required": ["id", "name", "width_tiles", "height_tiles", "grid_x", "grid_y", "entrance_dir", "image_prompt"]
+				}
+			},
+			"objects": {
+				"type": "ARRAY",
+				"description": "List of interactable objects placed in the zone. These are inanimate things the player can interact with (signs, terminals, boulders blocking a path, treasure chests, etc.).",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"id": {"type": "STRING", "description": "Unique id e.g. 'obj_sign_1'"},
+						"name": {"type": "STRING", "description": "Display name of the object"},
+						"description": {"type": "STRING", "description": "Visual and narrative description of this object."},
+						"interaction_prompt": {"type": "STRING", "description": "Text shown when the player interacts with this object."},
+						"x": {"type": "INTEGER", "description": "Grid X coordinate"},
+						"y": {"type": "INTEGER", "description": "Grid Y coordinate"},
+						"image_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art object sprite. Object must have black outline."}
+					},
+					"required": ["id", "name", "description", "interaction_prompt", "x", "y", "image_prompt"]
 				}
 			},
 			"transitions": {
@@ -231,7 +249,7 @@ func _build_metadata_schema() -> Dictionary:
 				}
 			}
 		},
-		"required": ["tile_types", "npcs", "transitions"]
+		"required": ["tile_types", "npcs", "buildings", "objects", "transitions"]
 	}
 
 func _build_grid_schema() -> Dictionary:
@@ -248,10 +266,12 @@ func _build_grid_schema() -> Dictionary:
 	}
 
 func _on_llm_completed(data: Dictionary):
-	if not _awaiting_grid:
-		_on_metadata_completed(data)
-	else:
+	if _awaiting_building_interiors:
+		_on_building_interior_completed(data)
+	elif _awaiting_grid:
 		_on_grid_completed(data)
+	else:
+		_on_metadata_completed(data)
 
 func _on_metadata_completed(data: Dictionary):
 	progress_update.emit("Parsing zone metadata...")
@@ -270,6 +290,11 @@ func _on_metadata_completed(data: Dictionary):
 
 	current_zone_data.transitions = data.get("transitions", [])
 
+	# Parse objects
+	var parsed_objects = _parse_objects(data.get("objects", []))
+	for o in parsed_objects:
+		current_zone_data.objects.append(o)
+
 	var b_list: Array[BuildingData] = []
 	for bd in data.get("buildings", []):
 		var b = BuildingData.new()
@@ -282,11 +307,6 @@ func _on_metadata_completed(data: Dictionary):
 		b.entrance_dir = bd.get("entrance_dir", "bottom")
 		b.image_prompt = bd.get("image_prompt", "")
 		b.interior_zone_id = "interior_" + current_zone_data.zone_id + "_" + b.id
-
-		var b_npcs = _parse_npcs(bd.get("npcs", []))
-		for n in b_npcs:
-			b.npcs.append(n)
-
 		b_list.append(b)
 	current_zone_data.buildings = b_list
 
@@ -330,6 +350,8 @@ func _on_metadata_completed(data: Dictionary):
 		grid_prompt += "  Building '%s': top-left col %d row %d, size %dx%d — clear walkable ground at entrance (row %d)\n" % [bd.get("name", "?"), bd.get("grid_x", 0), bd.get("grid_y", 0), bd.get("width_tiles", 3), bd.get("height_tiles", 3), bd.get("grid_y", 0) + bd.get("height_tiles", 3)]
 	for n in data.get("npcs", []):
 		grid_prompt += "  NPC '%s': col %d row %d\n" % [n.get("name", "?"), n.get("x", 0), n.get("y", 0)]
+	for o in data.get("objects", []):
+		grid_prompt += "  Object '%s': col %d row %d\n" % [o.get("name", "?"), o.get("x", 0), o.get("y", 0)]
 
 	grid_prompt += "\nZONE EXITS (the player walks off the edge here — these MUST be walkable '0' with a path leading inward):\n"
 	for tr in data.get("transitions", []):
@@ -385,28 +407,13 @@ func _on_grid_completed(data: Dictionary):
 			parsed_grid.append(row)
 	current_zone_data.grid = parsed_grid
 
-	# Now proceed with image generation
-	pending_tiles = current_zone_data.tile_dictionary.keys()
+	# Generate interior NPCs and objects for each building
+	_pending_interior_buildings.clear()
+	_pending_interior_buildings.append_array(current_zone_data.buildings)
+	_total_interior_buildings = _pending_interior_buildings.size()
+	_current_interior_building = null
 
-	pending_buildings.clear()
-	for b in current_zone_data.buildings:
-		pending_buildings.append(b.id)
-
-	pending_npcs.clear()
-	pending_npcs.append_array(current_zone_data.npcs)
-	for b in current_zone_data.buildings:
-		pending_npcs.append_array(b.npcs)
-
-	generated_images.clear()
-
-	if pending_tiles.size() > 0:
-		_process_next_tile()
-	elif pending_buildings.size() > 0:
-		_process_next_building()
-	elif pending_npcs.size() > 0:
-		_process_next_npc()
-	else:
-		_stitch_atlas()
+	_generate_next_building_interior()
 
 func _parse_npcs(raw_array: Array) -> Array[NpcData]:
 	var result: Array[NpcData] = []
@@ -426,6 +433,165 @@ func _parse_npcs(raw_array: Array) -> Array[NpcData]:
 		npc.image_prompt = n_dict.get("sprite_prompt", "pixel art character")
 		result.append(npc)
 	return result
+
+func _parse_objects(raw_array: Array) -> Array[ObjectData]:
+	var result: Array[ObjectData] = []
+	for o_dict in raw_array:
+		var obj = ObjectData.new()
+		obj.id = o_dict.get("id", str(randi()))
+		obj.name = o_dict.get("name", "Unknown Object")
+		obj.description = o_dict.get("description", "")
+		obj.interaction_prompt = o_dict.get("interaction_prompt", "")
+		obj.x = o_dict.get("x", 0)
+		obj.y = o_dict.get("y", 0)
+		obj.image_prompt = o_dict.get("image_prompt", "pixel art object")
+		result.append(obj)
+	return result
+
+# --- Building Interior Generation (NPCs + Objects per building) ---
+func _generate_next_building_interior():
+	if _pending_interior_buildings.is_empty():
+		print("[ZoneGenerator] All building interiors generated. Starting image pipeline...")
+		_start_image_pipeline()
+		return
+
+	_current_interior_building = _pending_interior_buildings.pop_front()
+	var current_num = _total_interior_buildings - _pending_interior_buildings.size()
+
+	progress_update.emit("Generating interior for building %d/%d: %s..." % [current_num, _total_interior_buildings, _current_interior_building.name])
+	_awaiting_building_interiors = true
+
+	var context = "=== WORLD CONTEXT ===\n"
+	if generation_world:
+		context += "World Theme: %s\n" % generation_world.theme_prompt
+		context += "World Premise: %s\n" % generation_world.description
+		context += "Plot Summary: %s\n" % generation_world.plot_summary
+		context += "Track A (Personal Quest): %s\n" % generation_world.track_a_personal_quest
+		context += "Track B (Disruptor): %s\n" % generation_world.track_b_disruptor
+
+	context += "\n=== ZONE CONTEXT ===\n"
+	context += "Zone: %s\n" % current_region.name
+	context += "Zone Type: %s\n" % ["Town", "Route", "Dungeon"][current_region.zone_type]
+	context += "Description: %s\n" % current_region.description
+	context += "Narrative Purpose: %s\n" % current_region.narrative_purpose
+	context += "Apex Objective: %s\n" % current_region.apex_objective
+	if not current_region.narrative_block.is_empty():
+		context += "Narrative Block (what happens in this zone):\n%s\n" % current_region.narrative_block
+
+	context += "\n=== BUILDING ===\n"
+	context += "Name: %s\n" % _current_interior_building.name
+	context += "ID: %s\n" % _current_interior_building.id
+	context += "Size: %dx%d tiles\n" % [_current_interior_building.width_tiles, _current_interior_building.height_tiles]
+
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"npcs": {
+				"type": "ARRAY",
+				"description": "List of NPCs inside this building (e.g., receptionists, shopkeepers, healers, residents).",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"id": {"type": "STRING"},
+						"name": {"type": "STRING"},
+						"description": {"type": "STRING", "description": "Visual and narrative description of this NPC."},
+						"dialog": {"type": "STRING", "description": "What they say when spoken to."},
+						"goals": {"type": "STRING", "description": "What this NPC hopes to achieve or what their motivation is."},
+						"relationships": {"type": "STRING", "description": "Their relationship to other characters, factions, or the world."},
+						"story_relevance": {"type": "STRING", "description": "How they connect to the main plot or the current zone's narrative."},
+						"x": {"type": "INTEGER", "description": "Relative interior X coordinate (rough estimate)"},
+						"y": {"type": "INTEGER", "description": "Relative interior Y coordinate (rough estimate)"},
+						"movement_type": {"type": "STRING", "description": "Allowed: 'static', 'wander', 'spin'"},
+						"wander_radius": {"type": "INTEGER", "description": "How far they wander if movement_type is wander"},
+						"sprite_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art trainer sprite. Character must have black outline."}
+					},
+					"required": ["id", "name", "description", "dialog", "goals", "relationships", "story_relevance", "x", "y", "movement_type", "wander_radius", "sprite_prompt"]
+				}
+			},
+			"objects": {
+				"type": "ARRAY",
+				"description": "List of interactable objects inside this building (e.g., healing machines, shop counters, bookshelves, computers).",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"id": {"type": "STRING", "description": "Unique id e.g. 'obj_healing_machine'"},
+						"name": {"type": "STRING", "description": "Display name of the object"},
+						"description": {"type": "STRING", "description": "Visual and narrative description of this object."},
+						"interaction_prompt": {"type": "STRING", "description": "Text shown when the player interacts with this object."},
+						"x": {"type": "INTEGER", "description": "Relative interior X coordinate"},
+						"y": {"type": "INTEGER", "description": "Relative interior Y coordinate"},
+						"image_prompt": {"type": "STRING", "description": "Visual prompt for 2D top-down RPG pixel art object sprite. Object must have black outline."}
+					},
+					"required": ["id", "name", "description", "interaction_prompt", "x", "y", "image_prompt"]
+				}
+			}
+		},
+		"required": ["npcs", "objects"]
+	}
+
+	var system_prompt = """You are a level design data generator for building interiors in a 2D monster-taming RPG.
+Generate the NPCs and interactable objects that belong inside this building.
+
+NPC RULES:
+- PokeCenters MUST have a Nurse Joy (healer) NPC.
+- PokeMarts MUST have a Shopkeeper NPC.
+- CACHING RULE: Recurring characters (like Nurse Joy) MUST use their EXACT identical 'name' across all zones.
+- Each NPC's dialog should reflect the building's purpose and the zone's narrative.
+
+OBJECT RULES:
+- Include interactable objects appropriate for the building type (healing machines, shop displays, bookshelves, computers, etc.).
+- Each object has an 'interaction_prompt' — the text shown when the player interacts with it.
+- Objects should enhance the atmosphere and provide lore or gameplay functionality."""
+
+	var full_prompt = system_prompt + "\n\n" + context
+
+	llm_client.generate_json(full_prompt, schema)
+
+func _on_building_interior_completed(data: Dictionary):
+	_awaiting_building_interiors = false
+
+	if _current_interior_building:
+		var b_npcs = _parse_npcs(data.get("npcs", []))
+		for n in b_npcs:
+			_current_interior_building.npcs.append(n)
+
+		var b_objects = _parse_objects(data.get("objects", []))
+		for o in b_objects:
+			_current_interior_building.objects.append(o)
+
+		print("[ZoneGenerator] Building '%s': %d NPCs, %d objects" % [_current_interior_building.name, _current_interior_building.npcs.size(), _current_interior_building.objects.size()])
+
+	_generate_next_building_interior()
+
+func _start_image_pipeline():
+	pending_tiles = current_zone_data.tile_dictionary.keys()
+
+	pending_buildings.clear()
+	for b in current_zone_data.buildings:
+		pending_buildings.append(b.id)
+
+	pending_npcs.clear()
+	pending_npcs.append_array(current_zone_data.npcs)
+	for b in current_zone_data.buildings:
+		pending_npcs.append_array(b.npcs)
+
+	pending_objects.clear()
+	pending_objects.append_array(current_zone_data.objects)
+	for b in current_zone_data.buildings:
+		pending_objects.append_array(b.objects)
+
+	generated_images.clear()
+
+	if pending_tiles.size() > 0:
+		_process_next_tile()
+	elif pending_buildings.size() > 0:
+		_process_next_building()
+	elif pending_npcs.size() > 0:
+		_process_next_npc()
+	elif pending_objects.size() > 0:
+		_process_next_object()
+	else:
+		_stitch_atlas()
 
 func _process_next_tile():
 	if pending_tiles.is_empty():
@@ -475,7 +641,7 @@ func _process_next_building():
 
 func _process_next_npc():
 	if pending_npcs.is_empty():
-		_stitch_atlas()
+		_process_next_object()
 		return
 		
 	current_npc = pending_npcs.pop_front()
@@ -495,6 +661,18 @@ func _process_next_npc():
 	
 	image_client.generate_image(prompt, 512, 512)
 
+func _process_next_object():
+	if pending_objects.is_empty():
+		_stitch_atlas()
+		return
+
+	current_object = pending_objects.pop_front()
+
+	var prompt = current_object.image_prompt + " 2D game asset, isolated on a pure flat bright green background (#00FF00). Flat lighting, zero cast shadows, no ground plane, no floor. The object has a thick, solid black outline. Clean die-cut concept art style. floating in the center of the frame"
+	progress_update.emit("Generating object sprite: " + current_object.name)
+
+	image_client.generate_image(prompt, 512, 512)
+
 func _on_image_completed(texture: ImageTexture):
 	if current_tile_id != "":
 		generated_images[current_tile_id] = texture.get_image()
@@ -511,6 +689,10 @@ func _on_image_completed(texture: ImageTexture):
 		current_npc.image_texture = texture
 		current_npc = null
 		_process_next_npc()
+	elif current_object != null:
+		current_object.image_texture = texture
+		current_object = null
+		_process_next_object()
 
 func _stitch_atlas():
 	progress_update.emit("Stitching tile atlas...")

@@ -5,6 +5,8 @@ signal generation_progress(message: String)
 signal pokemon_generated(pokemon: PokemonData)
 signal world_generated(world: GameWorldData)
 signal error_occurred(message: String)
+signal generation_paused()
+signal generation_resumed()
 
 var llm_client: LLMClient
 var image_client: ImageClient
@@ -16,7 +18,7 @@ var current_world_data: GameWorldData
 var _pending_pokedex_images: Array[PokemonData] = []
 var _total_pokedex_images: int = 0
 
-enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_ZONE_NARRATIVES, WORLD_POKEDEX, WORLD_MOVES_BASE, WORLD_MOVES_ASSIGNMENTS, WORLD_MOVES_EFFECTS, WORLD_ZONES_ASSETS }
+enum GenerationStage { NONE, WORLD_NARRATIVE, WORLD_ZONES, WORLD_ZONE_NARRATIVES, WORLD_POKEDEX, WORLD_ZONE_ENCOUNTERS, WORLD_MOVES_BASE, WORLD_MOVES_ASSIGNMENTS, WORLD_MOVES_EFFECTS, WORLD_ZONES_ASSETS }
 var current_stage: GenerationStage = GenerationStage.NONE
 
 signal generation_stage_changed(stage: GenerationStage)
@@ -33,6 +35,8 @@ var _pending_effect_moves: Array = []
 var _total_effect_moves: int = 0
 var _current_effect_move_index: int = -1
 
+var _is_paused: bool = false
+
 func _ready():
 	_setup_clients()
 
@@ -47,9 +51,57 @@ func _setup_clients():
 	
 	llm_client.generation_completed.connect(_on_llm_completed)
 	llm_client.generation_failed.connect(_on_llm_error)
-	
+	llm_client.generation_cancelled.connect(_on_llm_cancelled)
+
 	image_client.image_generated.connect(_on_image_completed)
 	image_client.generation_failed.connect(_on_image_error)
+
+func stop_generation() -> void:
+	if current_stage == GenerationStage.NONE:
+		return
+	_is_paused = true
+	llm_client.cancel_request()
+	# Also cancel the zone generator's LLM client if we're in that stage
+	if current_stage == GenerationStage.WORLD_ZONES_ASSETS and _current_zone_generator:
+		_current_zone_generator.llm_client.cancel_request()
+	generation_progress.emit(">> Generation STOPPED at stage: " + _stage_name(current_stage))
+	generation_paused.emit()
+
+func resume_generation() -> void:
+	if not _is_paused:
+		return
+	_is_paused = false
+	generation_progress.emit(">> RESUMING generation at stage: " + _stage_name(current_stage))
+	generation_resumed.emit()
+	if current_stage == GenerationStage.WORLD_ZONES_ASSETS:
+		# Zone assets use a separate zone generator with its own LLM client
+		_generate_next_zone()
+	else:
+		# All other stages use the main llm_client — re-send the exact same request
+		llm_client.resume_last_request()
+
+func is_paused() -> bool:
+	return _is_paused
+
+func is_generating() -> bool:
+	return current_stage != GenerationStage.NONE
+
+func _stage_name(stage: GenerationStage) -> String:
+	match stage:
+		GenerationStage.NONE: return "None"
+		GenerationStage.WORLD_NARRATIVE: return "World Narrative"
+		GenerationStage.WORLD_ZONES: return "World Zones"
+		GenerationStage.WORLD_ZONE_NARRATIVES: return "Zone Narratives"
+		GenerationStage.WORLD_POKEDEX: return "Pokedex"
+		GenerationStage.WORLD_ZONE_ENCOUNTERS: return "Zone Encounters"
+		GenerationStage.WORLD_MOVES_BASE: return "Moves (Base)"
+		GenerationStage.WORLD_MOVES_ASSIGNMENTS: return "Move Assignments"
+		GenerationStage.WORLD_MOVES_EFFECTS: return "Move Effects"
+		GenerationStage.WORLD_ZONES_ASSETS: return "Zone Assets"
+		_: return "Unknown"
+
+func _on_llm_cancelled() -> void:
+	generation_progress.emit(">> Request cancelled. Partial output saved to debug file.")
 
 func generate_pokemon(prompt: String):
 	generation_progress.emit("Starting generation for prompt: " + prompt)
@@ -129,14 +181,16 @@ func _start_stage_2_zones():
 	current_stage = GenerationStage.WORLD_ZONES
 	generation_stage_changed.emit(current_stage)
 	
+	var numZones = 5
+
 	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
-		
+
 	var schema = {
 		"type": "OBJECT",
 		"properties": {
 			"zones": {
 				"type": "ARRAY",
-				"description": "Create 4-5 distinct biomes/zones that the player will traverse in order.",
+				"description": "Create exactly %d distinct biomes/zones that the player will traverse in order." % numZones,
 				"items": {
 					"type": "OBJECT",
 					"properties": {
@@ -174,13 +228,15 @@ func _start_stage_2_zones():
 							"required": ["introduction", "barrier", "diversion", "conflict", "resolution"]
 						},
 						"zone_type": {"type": "INTEGER", "description": "0 for TOWN, 1 for ROUTE, 2 for DUNGEON"},
+						"base_level": {"type": "INTEGER", "description": "The minimum wild encounter level in this zone. Use a Regional Tier System: first zone ~2-7, second ~8-14, third ~15-22, scaling upward as the player progresses."},
+						"max_level": {"type": "INTEGER", "description": "The maximum wild encounter level in this zone. Should be a few levels above base_level."},
 						"connected_regions": {
 							"type": "ARRAY",
 							"description": "Array of connected zone IDs to form a node graph.",
 							"items": {"type": "STRING"}
 						}
 					},
-					"required": ["id", "name", "description", "narrative_purpose", "landmarks", "apex_objective", "validation_token", "hard_gates", "soft_gates", "quest_unit", "zone_type", "connected_regions"]
+					"required": ["id", "name", "description", "narrative_purpose", "landmarks", "apex_objective", "validation_token", "hard_gates", "soft_gates", "quest_unit", "zone_type", "base_level", "max_level", "connected_regions"]
 				}
 			}
 		},
@@ -188,11 +244,22 @@ func _start_stage_2_zones():
 	}
 	
 	var system_prompt = """You are an expert game designer. Based on the provided theme, plot, and characters, generate a JSON structure defining the regions (zones) of the game world.
+There MUST be exactly %d zones total.
 The 'zones' array must form a cohesive node graph of interconnected areas utilizing a "Lock and Key" Geography (Metroidvania style) progression.
 Towns and Cities (Zone 0) are safe zones for narrative, healing, and Gyms/Hubs.
 Routes (Zone 1) connect towns and dungeons, and feature wild encounters.
 Dungeons (Zone 2) are for puzzles, high-tier loot, and story climaxes.
-Use the supplied Quest Unit template to ensure players hit specific milestones to progress."""
+Use the supplied Quest Unit template to ensure players hit specific milestones to progress.
+
+REGIONAL TIER SYSTEM (Level Scaling):
+Each zone MUST have a base_level and max_level that define the wild encounter level range.
+Zones scale progressively outward from the starting area:
+- Zone 1 (Starter Area): base_level ~2, max_level ~7
+- Zone 2 (First Trek): base_level ~8, max_level ~14
+- Zone 3 (Mid Game): base_level ~15, max_level ~22
+- Zone 4 (Late Game): base_level ~23, max_level ~32
+- Zone 5+ (Endgame): base_level ~33, max_level ~45
+Towns should use the same level range as the routes/dungeons near them.""" % numZones
 	
 	var full_prompt = system_prompt + "\n\n" + context
 	
@@ -219,9 +286,8 @@ func _generate_next_zone_narrative():
 		_start_stage_3_moves()
 		return
 
-	var zone = _pending_narrative_zones.pop_front()
-	_current_narrative_zone_index += 1
-	var current_num = _current_narrative_zone_index + 1
+	var zone = _pending_narrative_zones[0]
+	var current_num = _current_narrative_zone_index + 2
 
 	generation_progress.emit("Stage 2b: Generating narrative block %d/%d: %s..." % [current_num, _total_narrative_zones, zone.name])
 
@@ -243,7 +309,7 @@ func _generate_next_zone_narrative():
 
 	# Include narrative blocks from previously generated zones
 	var previous_zones_with_narratives: Array[RegionData] = []
-	for i in range(_current_narrative_zone_index):
+	for i in range(_current_narrative_zone_index + 1):
 		previous_zones_with_narratives.append(current_world_data.zones[i])
 
 	if not previous_zones_with_narratives.is_empty():
@@ -298,6 +364,9 @@ func _process_zone_narrative(data: Dictionary):
 				print("[Orchestrator] Narrative block set for zone: %s" % z.name)
 				break
 
+	# Pop the successfully processed zone and advance index
+	_pending_narrative_zones.pop_front()
+	_current_narrative_zone_index += 1
 	_generate_next_zone_narrative()
 
 # --- Stage 3: Pokedex ---
@@ -320,7 +389,7 @@ func _start_stage_3_moves():
 		"properties": {
 			"pokedex": {
 				"type": "ARRAY",
-				"description": "The complete list of exactly {numPokemon} new Pokemon native to this world.",
+				"description": "The complete list of exactly %d new Pokemon native to this world." % numPokemon,
 				"items": {
 					"type": "OBJECT",
 					"properties": {
@@ -339,15 +408,9 @@ func _start_stage_3_moves():
 						"speed": {"type": "INTEGER"},
 						"evolves_to": {"type": "STRING", "description": "ID of the pokemon this evolves into, or empty if it doesn't."},
 						"evolution_requirements": {"type": "STRING", "description": "e.g. Level 16, Fire Stone, etc."},
-						"found_in_zones": {
-							"type": "ARRAY",
-							"description": "Array of Zone IDs where this Pokemon can be encountered in the wild. Can be empty for Starters/Legendaries.",
-							"items": {"type": "STRING"}
-						},
-						"is_starter": {"type": "BOOLEAN", "description": "Set to true ONLY for the 3 starting Pokemon. Exactly 3 Pokemon in the entire array must have this set to true."},
 						"imagePrompt": {"type": "STRING", "description": "A highly detailed, visually descriptive prompt for an image AI generator to create this Pokemon's sprite."}
 					},
-					"required": ["id", "name", "types", "description", "hp", "attack", "defense", "special_attack", "special_defense", "speed", "found_in_zones", "is_starter", "imagePrompt"]
+					"required": ["id", "name", "types", "description", "hp", "attack", "defense", "special_attack", "special_defense", "speed", "imagePrompt"]
 				}
 			}
 		},
@@ -355,12 +418,12 @@ func _start_stage_3_moves():
 	}
 	
 	var system_prompt = """You are an expert Pokemon game designer. Based on the provided theme, plot, and zones, generate a JSON structure defining the complete Pokedex of this world.
-There MUST be exactly {numPokemon} Pokemon total.
+There MUST be exactly %d Pokemon total.
 IMPORTANT RULES FOR GENERATING THE POKEDEX ARRAY:
-1. Exactly 3 Pokemon in the entire array must have "is_starter" set to true. These 3 MUST be the unevolved Base stages of the 3 Starter lines.
-2. Most Pokemon should be part of a 3-stage evolution line (Base -> Stage 1 -> Stage 2).
-3. Some Pokemon should be part of a 2-stage evolution line.
-4. A few Pokemon should have no evolutions (1 form only)."""
+1. Most Pokemon should be part of a 3-stage evolution line (Base -> Stage 1 -> Stage 2).
+2. Some Pokemon should be part of a 2-stage evolution line.
+3. A few Pokemon should have no evolutions (1 form only).
+4. Include 3 distinct starter evolution lines (Base -> Stage 1 -> Stage 2) suitable for the beginning of the game. These should be thematically diverse.""" % numPokemon
 	
 	var full_prompt = system_prompt + "\n\n" + context
 	
@@ -436,6 +499,8 @@ func _on_llm_completed(data: Dictionary):
 				_process_zone_narrative(data)
 			GenerationStage.WORLD_POKEDEX:
 				_process_stage_3(data)
+			GenerationStage.WORLD_ZONE_ENCOUNTERS:
+				_process_stage_3b(data)
 			GenerationStage.WORLD_MOVES_BASE:
 				_process_stage_4a(data)
 			GenerationStage.WORLD_MOVES_ASSIGNMENTS:
@@ -503,6 +568,8 @@ func _process_stage_2(data: Dictionary):
 		z.quest_unit_resolution = quest_unit.get("resolution", "")
 		
 		z.zone_type = zone_dict.get("zone_type", RegionData.ZoneType.ROUTE) as RegionData.ZoneType
+		z.base_level = zone_dict.get("base_level", 1)
+		z.max_level = zone_dict.get("max_level", 10)
 		z.connected_regions = dict_get_string_array(zone_dict, "connected_regions")
 		current_world_data.zones.append(z)
 
@@ -526,25 +593,111 @@ func _process_stage_3(data: Dictionary):
 		p.evolves_to = pd.get("evolves_to", "")
 		p.evolution_requirements = pd.get("evolution_requirements", "")
 		p.movepool = [] # Will be populated in Stage 4
-		var found: Array[String] = []
-		for f in pd.get("found_in_zones", []):
-			found.append(str(f))
-		p.found_in_zones = found
-		
-		p.is_starter = pd.get("is_starter", false)
 		p.image_prompt = pd.get("imagePrompt", "")
 		current_world_data.pokedex.append(p)
 		_pending_pokedex_images.append(p)
-		
-	# Reverse map: populate RegionData possible_encounters from Pokemon found_in_zones
+
+	_start_stage_3b_zone_encounters()
+
+# --- Stage 3b: Zone Encounter Assignment ---
+func _start_stage_3b_zone_encounters():
+	print("\n>>> Stage 3b: Zone Encounter Assignment\n")
+
+	current_stage = GenerationStage.WORLD_ZONE_ENCOUNTERS
+	generation_stage_changed.emit(current_stage)
+
+	var context = "=== ZONES (with level tiers) ===\n"
+	for z in current_world_data.zones:
+		var type_str = ["Town", "Route", "Dungeon"][z.zone_type]
+		context += "- %s (ID: %s, Type: %s, Levels %d-%d): %s\n" % [z.name, z.id, type_str, z.base_level, z.max_level, z.description]
+
+	context += "\n=== POKEMON ===\n"
 	for p in current_world_data.pokedex:
-		for zid in p.found_in_zones:
-			for z in current_world_data.zones:
-				if z.id == zid:
-					if not z.possible_encounters.has(p.id):
-						z.possible_encounters.append(p.id)
+		var bst = p.hp + p.attack + p.defense + p.special_attack + p.special_defense + p.speed
+		var evo_info = ""
+		if p.evolves_to != "" and not p.evolves_to.is_empty():
+			evo_info = " -> evolves to %s (%s)" % [p.evolves_to, p.evolution_requirements]
+		context += "- %s (ID: %s, Types: %s, BST: %d%s): %s\n" % [p.name, p.id, ", ".join(p.types), bst, evo_info, p.description]
+
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"starter_pokemon_ids": {
+				"type": "ARRAY",
+				"description": "Exactly 3 Pokemon IDs that serve as the starter choices. These MUST be unevolved base-stage Pokemon from 3 different evolution lines.",
+				"items": {"type": "STRING"}
+			},
+			"zone_assignments": {
+				"type": "ARRAY",
+				"description": "One entry per zone. Assigns wild encounter Pokemon to each zone based on the zone's level tier.",
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"zone_id": {"type": "STRING", "description": "The exact zone ID."},
+						"encounter_pokemon_ids": {
+							"type": "ARRAY",
+							"description": "Array of Pokemon IDs that can be encountered as wild Pokemon in this zone.",
+							"items": {"type": "STRING"}
+						}
+					},
+					"required": ["zone_id", "encounter_pokemon_ids"]
+				}
+			}
+		},
+		"required": ["starter_pokemon_ids", "zone_assignments"]
+	}
+
+	var system_prompt = """You are an expert Pokemon game designer assigning wild encounters to zones based on a Regional Tier System.
+
+RULES:
+1. Pick exactly 3 unevolved base-stage Pokemon as starters. They should be thematically diverse.
+2. For each zone, assign Pokemon whose power level matches the zone's level range:
+   - Low-level zones (Levels 2-14): Unevolved base-stage Pokemon with lower base stat totals (BST).
+   - Mid-level zones (Levels 15-25): Mix of base-stage and mid-evolution Pokemon.
+   - High-level zones (Levels 26-40+): Mid and final evolutions, plus any legendaries or rare Pokemon.
+3. A Pokemon can appear in multiple zones if its power level fits.
+4. Every non-starter, non-legendary Pokemon should appear in at least one zone.
+5. Towns (Type: Town) should have few or no wild encounters. Routes and Dungeons should have the most.
+6. Consider thematic fit — water-themed Pokemon in coastal/aquatic zones, fire-themed in volcanic zones, etc.
+7. Starter Pokemon should NOT appear as wild encounters."""
+
+	var full_prompt = system_prompt + "\n\n" + context
+
+	generation_progress.emit("Stage 3b: Assigning Pokemon to Zones...")
+	llm_client.generate_json(full_prompt, schema)
+
+func _process_stage_3b(data: Dictionary):
+	generation_progress.emit("Parsing Stage 3b Zone Encounters...")
+
+	# Set starters
+	var starter_ids = data.get("starter_pokemon_ids", [])
+	for p in current_world_data.pokedex:
+		p.is_starter = p.id in starter_ids
+
+	# Process zone assignments
+	var assignments = data.get("zone_assignments", [])
+	for assignment in assignments:
+		var zid = str(assignment.get("zone_id", ""))
+		var pokemon_ids = assignment.get("encounter_pokemon_ids", [])
+
+		# Populate zone's possible_encounters
+		for z in current_world_data.zones:
+			if z.id == zid:
+				for pid in pokemon_ids:
+					var pid_str = str(pid)
+					if not z.possible_encounters.has(pid_str):
+						z.possible_encounters.append(pid_str)
+				break
+
+		# Populate each pokemon's found_in_zones
+		for pid in pokemon_ids:
+			var pid_str = str(pid)
+			for p in current_world_data.pokedex:
+				if p.id == pid_str:
+					if not p.found_in_zones.has(zid):
+						p.found_in_zones.append(zid)
 					break
-					
+
 	_start_stage_4a_moves_base()
 
 func _process_stage_4a(data: Dictionary):
@@ -650,9 +803,8 @@ func _generate_next_move_effect():
 		_finish_stage_4c()
 		return
 
-	var move = _pending_effect_moves.pop_front()
-	_current_effect_move_index += 1
-	var current_num = _current_effect_move_index + 1
+	var move = _pending_effect_moves[0]
+	var current_num = _current_effect_move_index + 2
 
 	generation_progress.emit("Stage 4c: Generating effect %d/%d: %s..." % [current_num, _total_effect_moves, move.get("name", "?")])
 
@@ -687,32 +839,50 @@ func _generate_next_move_effect():
 	}
 
 	var prompt = """You are an expert Pokemon game programmer. Generate the mechanical effects array for this single move.
-You MUST construct the "effects" array using ONLY the exact strings listed below. Do NOT invent new actions, targets, stats, or status types.
+You MUST construct the "effects" array using ONLY the exact values described below. Do NOT invent new actions, targets, stats, or status types.
 
-ALLOWED ACTIONS: "deal_damage", "apply_status", "modify_stat", "heal", "recoil", "lifesteal"
-ALLOWED TARGETS: "enemy", "self", "all_enemies"
-ALLOWED STATS: "attack", "defense", "special_attack", "special_defense", "speed", "accuracy", "evasion"
-ALLOWED STATUS TYPES: "burn", "freeze", "paralysis", "poison", "sleep", "confusion", "flinch"
-ALLOWED TRIGGERS: "on_use", "on_hit", "on_miss"
+TRIGGERS (when the effect activates):
+- 'on_hit': Activates when the move successfully hits the target.
+- 'on_use': Activates immediately when the move is used, regardless of hit or miss. Use for self-buffing or setup moves.
+- 'on_miss': Activates only when the move fails to hit.
 
-EXAMPLES OF VALID EFFECTS ARRAYS:
-1. Basic Attack:
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}]
+ACTIONS (what the effect does):
+- 'deal_damage': Deals direct HP damage to the target based on the move's power stat. Most attacking moves have this.
+- 'apply_status': Inflicts a status condition on the target. Requires 'status_type'. Often paired with a 'condition' chance.
+- 'modify_stat': Raises or lowers a combat stat by a number of stages. Requires 'stat' and 'stages' (positive = buff, negative = debuff).
+- 'heal': Restores HP to the target as a percentage of their max HP. Requires 'percent' (0.0 to 1.0).
+- 'recoil': The user takes self-damage as a percentage of the damage they just dealt. Requires 'percent' (0.0 to 1.0). This is a drawback.
+- 'lifesteal': The user heals for a percentage of the damage they just dealt. Requires 'percent' (0.0 to 1.0).
 
-2. Attack with 30%% Burn Chance:
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "condition": {"chance": 0.3}, "action": "apply_status", "target": "enemy", "status_type": "burn"}]
+TARGETS (who the effect applies to):
+- 'enemy': The opposing Pokemon being attacked.
+- 'self': The Pokemon using the move.
+- 'all_enemies': All opposing Pokemon (for multi-target moves).
 
-3. Swords Dance (Attack +2):
-[{"trigger": "on_use", "action": "modify_stat", "target": "self", "stat": "attack", "stages": 2}]
+STATUS TYPES (for 'apply_status' action):
+- 'burn': Fire damage over time each turn. Also reduces the target's physical attack power.
+- 'freeze': Target is completely frozen and cannot act. May thaw randomly.
+- 'paralysis': Target's speed is drastically reduced. Has a chance to be fully paralyzed and skip their turn.
+- 'poison': Poison damage over time each turn.
+- 'sleep': Target falls asleep and cannot take any actions for several turns.
+- 'confusion': Target may hurt itself instead of executing its move.
+- 'flinch': Target flinches and loses their turn. Only works if the user moves first.
 
-4. Giga Drain (Damage + Heal 50%% of damage dealt):
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "lifesteal", "target": "self", "percent": 0.5}]
+STATS (for 'modify_stat' action):
+- 'attack': Physical attack power.
+- 'defense': Physical damage resistance.
+- 'special_attack': Special/magical attack power.
+- 'special_defense': Special/magical damage resistance.
+- 'speed': Determines turn order. Higher speed moves first.
+- 'accuracy': Chance of moves hitting the target.
+- 'evasion': Chance of dodging incoming moves.
 
-5. Take Down (High damage + Recoil damage to self):
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "recoil", "target": "self", "percent": 0.25}]
+CONDITION (optional, for probabilistic effects):
+- 'chance': A float between 0.0 and 1.0 representing the probability this effect triggers (e.g. 0.3 = 30%% chance).
 
-6. Superpower (Huge damage, but lowers user's Attack and Defense):
-[{"trigger": "on_hit", "action": "deal_damage", "target": "enemy"}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "attack", "stages": -1}, {"trigger": "on_hit", "action": "modify_stat", "target": "self", "stat": "defense", "stages": -1}]
+A move can have multiple effects. For example, an attack that also has a chance to burn would have a 'deal_damage' effect AND an 'apply_status' effect with a condition chance.
+Status-only moves (power = 0) should NOT include 'deal_damage'.
+Attacking moves (power > 0) should almost always include 'deal_damage' as their first effect.
 
 --- MOVE TO GENERATE EFFECTS FOR ---
 Name: %s
@@ -735,6 +905,9 @@ func _process_stage_4c(data: Dictionary):
 				current_world_data.moves[i]["effects"] = efs
 				break
 
+	# Pop the successfully processed move and advance index
+	_pending_effect_moves.pop_front()
+	_current_effect_move_index += 1
 	_generate_next_move_effect()
 
 func _finish_stage_4c():
@@ -776,8 +949,8 @@ func _generate_next_zone():
 		_finish_world_generation()
 		return
 		
-	var region = _pending_zones.pop_front()
-	var current = _total_zones - _pending_zones.size()
+	var region = _pending_zones[0]
+	var current = _total_zones - _pending_zones.size() + 1
 	generation_progress.emit("Generating Level %d of %d: %s..." % [current, _total_zones, region.name])
 	
 	_current_zone_generator = load("res://generators/zone_generator.gd").new()
@@ -789,6 +962,9 @@ func _generate_next_zone():
 	_current_zone_generator.generate_zone(region, current_world_data)
 
 func _on_zone_generated(zone_data: ZoneGenerationData):
+	# Pop the successfully completed zone
+	_pending_zones.pop_front()
+
 	for b in zone_data.buildings:
 		var interior = RegionData.new()
 		interior.id = b.interior_zone_id
@@ -825,6 +1001,9 @@ func dict_get_string_array(d: Dictionary, k: String) -> Array[String]:
 	return arr
 
 func _on_llm_error(msg: String):
+	if _is_paused:
+		# Don't reset state when paused — user can resume
+		return
 	error_occurred.emit("LLM Error: " + msg)
 	current_pokemon_data = null
 	current_world_data = null

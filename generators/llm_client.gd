@@ -3,6 +3,7 @@ extends Node
 
 signal generation_completed(response: Dictionary)
 signal generation_failed(error_message: String)
+signal generation_cancelled()
 signal chunk_received(chunk: String)
 
 enum Purpose { GENERATION, GAME_LOGIC, DIALOGUE }
@@ -20,9 +21,12 @@ var _request_headers := PackedStringArray()
 var _request_payload := ""
 var _request_sent := false
 var _stream_buffer := ""
+var _content_buffer := ""
 var _is_json_request := true
 var _is_openai_request := false
 var _thinking_buffer := ""
+var _request_start_time := 0.0
+var _request_timeout := 300.0 # 5 minutes
 
 # Retry state
 var _retry_count: int = 0
@@ -48,6 +52,43 @@ func generate_text(prompt: String) -> void:
 	_last_schema = {}
 	_begin_request(prompt, {})
 
+func cancel_request() -> void:
+	if not _is_requesting:
+		return
+	print("\n[LLMClient] *** REQUEST CANCELLED BY USER ***")
+
+	# Dump everything we've captured so far from the live stream
+	var debug_text = "=== CANCELLED ===\n"
+	if not _thinking_buffer.is_empty():
+		debug_text += "\n=== REASONING/THINKING TOKENS ===\n" + _thinking_buffer + "\n"
+	if not _content_buffer.is_empty():
+		debug_text += "\n=== CONTENT OUTPUT ===\n" + _content_buffer + "\n"
+	if _content_buffer.is_empty() and _thinking_buffer.is_empty():
+		debug_text += "\n(No content or reasoning tokens received yet)\n"
+	# Also dump the raw response bytes in case the parsed buffers missed anything
+	var raw = _response_body.get_string_from_utf8()
+	if not raw.is_empty():
+		debug_text += "\n=== RAW RESPONSE ===\n" + raw + "\n"
+	_save_debug_output(debug_text, true)
+
+	_is_requesting = false
+	set_process(false)
+	_http_client.close()
+	generation_cancelled.emit()
+	print("[LLMClient] Request cancelled. Partial output saved to debug file.")
+	print("[LLMClient] =========================================\n")
+
+func resume_last_request() -> void:
+	if _is_requesting:
+		generation_failed.emit("Already requesting.")
+		return
+	if _last_prompt.is_empty():
+		generation_failed.emit("No previous request to resume.")
+		return
+	print("\n[LLMClient] *** RESUMING LAST REQUEST ***")
+	_retry_count = 0
+	_begin_request(_last_prompt, _last_schema)
+
 func _begin_request(prompt: String, schema: Dictionary) -> void:
 	if _is_requesting:
 		generation_failed.emit("Already requesting.")
@@ -57,8 +98,10 @@ func _begin_request(prompt: String, schema: Dictionary) -> void:
 	_request_sent = false
 	_response_body.clear()
 	_stream_buffer = ""
+	_content_buffer = ""
 	_thinking_buffer = ""
 	_is_openai_request = false
+	_request_start_time = Time.get_ticks_msec() / 1000.0
 
 	if get_node_or_null("/root/SettingsManager"):
 		var key = SettingsManager.get_setting("api", "gemini_key", "")
@@ -113,14 +156,24 @@ func _begin_request(prompt: String, schema: Dictionary) -> void:
 		var payload = {
 			"model": local_model,
 			"messages": [
-				{"role": "system", "content": "You are a JSON generator. Output only valid JSON. No explanation, no markdown, no preamble. Start with { and end with }."},
+				{"role": "system", "content": "You are a JSON generator. Output only valid JSON. No explanation, no markdown, no preamble. Start with { and end with }. You must output valid JSON. You are strictly forbidden from using single quotes (') for keys or string values. You must use double quotes (\"). Do not output excessive newlines — use at most one newline where needed. Never output long sequences of blank lines."},
 				{"role": "user", "content": openai_prompt}
 			],
 			"stream": true
 		}
 
 		if _is_json_request:
-			payload["response_format"] = {"type": "json_object"}
+			if not schema.is_empty():
+				var converted = _convert_schema_to_json_schema(schema)
+				payload["response_format"] = {
+					"type": "json_schema",
+					"json_schema": {
+						"name": "response",
+						"schema": converted
+					}
+				}
+			else:
+				payload["response_format"] = {"type": "json_object"}
 
 		_request_headers = PackedStringArray(["Content-Type: application/json"])
 		_request_payload = JSON.stringify(payload)
@@ -138,9 +191,15 @@ func _begin_request(prompt: String, schema: Dictionary) -> void:
 
 		_request_url = "/v1beta/models/%s:streamGenerateContent?alt=sse&key=%s" % [model_name, gemini_api_key]
 
+		var gemini_prompt = prompt
+		if _is_json_request:
+			gemini_prompt += "\n\nYou must output valid JSON. You are strictly forbidden from using single quotes (') for keys or string values. You must use double quotes (\"). Do not output excessive newlines — use at most one newline where needed. Never output long sequences of blank lines."
+			if not schema.is_empty():
+				gemini_prompt += "\n\n" + _schema_to_prompt_text(schema)
+
 		var payload = {
 			"contents": [{
-				"parts": [{"text": prompt}]
+				"parts": [{"text": gemini_prompt}]
 			}]
 		}
 
@@ -168,6 +227,17 @@ func _begin_request(prompt: String, schema: Dictionary) -> void:
 func _process(_delta):
 	if not _is_requesting:
 		set_process(false)
+		return
+
+	# Check for timeout
+	var elapsed = (Time.get_ticks_msec() / 1000.0) - _request_start_time
+	if elapsed >= _request_timeout:
+		print("\n[LLMClient] *** REQUEST TIMED OUT after %.0f seconds ***" % elapsed)
+		_is_requesting = false
+		set_process(false)
+		_http_client.close()
+		_print_and_save_response(_content_buffer if not _content_buffer.is_empty() else "(timed out — no content)", true)
+		_handle_failure("Request timed out after 5 minutes.")
 		return
 
 	_http_client.poll()
@@ -233,6 +303,7 @@ func _process_stream_buffer():
 						parsed_text = str(cand.content.parts[0].get("text", ""))
 
 		if parsed_text != "":
+			_content_buffer += parsed_text
 			chunk_received.emit(parsed_text)
 
 func _process_openai_stream_buffer():
@@ -259,6 +330,7 @@ func _process_openai_stream_buffer():
 						_thinking_buffer += reasoning
 
 		if parsed_text != "":
+			_content_buffer += parsed_text
 			chunk_received.emit(parsed_text)
 
 func _finish_request(success: bool):
@@ -316,15 +388,26 @@ func _finish_request(success: bool):
 		generation_completed.emit({"text": output_text})
 		return
 
+	# Try parsing raw first, then sanitized
 	var final_json = JSON.new()
 	if final_json.parse(output_text) == OK:
 		print("[LLMClient] Successfully compiled and parsed streaming JSON target.")
 		print("[LLMClient] =========================================\n")
 		generation_completed.emit(final_json.data)
 	else:
-		print("[LLMClient] Failed to parse final constructed JSON from stream.")
-		print("Reconstructed string was: ", output_text)
-		_handle_failure("Failed to parse the final JSON object.")
+		print("[LLMClient] Raw JSON parse failed. Attempting sanitization...")
+		var sanitized = _sanitize_json(output_text)
+		var retry_json = JSON.new()
+		if retry_json.parse(sanitized) == OK:
+			print("[LLMClient] Sanitized JSON parsed successfully.")
+			print("[LLMClient] =========================================\n")
+			generation_completed.emit(retry_json.data)
+		else:
+			print("[LLMClient] Failed to parse JSON even after sanitization.")
+			print("[LLMClient] Parse error: ", retry_json.get_error_message(), " at line ", retry_json.get_error_line())
+			print("[LLMClient] Reconstructed string was: ", output_text.substr(0, 500), "...")
+			_print_and_save_response(output_text, true)
+			_handle_failure("Failed to parse the final JSON object.")
 
 func _print_and_save_response(output_text: String, is_failure: bool):
 	var debug_text = output_text
@@ -426,6 +509,34 @@ func _schema_to_prompt_text(schema: Dictionary, indent: int = 0) -> String:
 
 	return text
 
+func _sanitize_json(text: String) -> String:
+	var s = text.strip_edges()
+
+	# Strip markdown code fences if present
+	if s.begins_with("```"):
+		var first_newline = s.find("\n")
+		if first_newline != -1:
+			s = s.substr(first_newline + 1)
+		if s.ends_with("```"):
+			s = s.substr(0, s.length() - 3).strip_edges()
+
+	# Collapse excessive newlines (3+ consecutive) down to single newline
+	while s.find("\n\n\n") != -1:
+		s = s.replace("\n\n\n", "\n")
+
+	# Remove trailing commas before } or ] (common LLM mistake)
+	var regex = RegEx.new()
+	regex.compile(",\\s*([\\]\\}])")
+	s = regex.sub(s, "$1", true)
+
+	# Try to find the outermost JSON object if there's garbage before/after
+	var first_brace = s.find("{")
+	var last_brace = s.rfind("}")
+	if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
+		s = s.substr(first_brace, last_brace - first_brace + 1)
+
+	return s
+
 func _normalize_type(type_str: String) -> String:
 	match type_str.to_upper():
 		"STRING": return "string"
@@ -435,6 +546,30 @@ func _normalize_type(type_str: String) -> String:
 		"ARRAY": return "array"
 		"OBJECT": return "object"
 		_: return type_str.to_lower()
+
+func _convert_schema_to_json_schema(schema: Dictionary) -> Dictionary:
+	var result = {}
+	if schema.has("type"):
+		result["type"] = _normalize_type(str(schema["type"]))
+
+	if schema.has("description"):
+		result["description"] = schema["description"]
+
+	if schema.has("properties"):
+		result["properties"] = {}
+		for key in schema["properties"].keys():
+			result["properties"][key] = _convert_schema_to_json_schema(schema["properties"][key])
+
+	if schema.has("required"):
+		result["required"] = schema["required"]
+
+	if schema.has("items"):
+		result["items"] = _convert_schema_to_json_schema(schema["items"])
+
+	if schema.has("enum"):
+		result["enum"] = schema["enum"]
+
+	return result
 
 func _parse_url(url: String) -> Dictionary:
 	var result = {"host": "localhost", "port": 8080, "use_tls": false}
