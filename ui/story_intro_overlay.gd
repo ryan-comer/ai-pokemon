@@ -95,22 +95,30 @@ func _extract_first_quest(intro_narrative: String):
 	prompt += "CRITICAL: You MUST return a valid quest. The player must always start with at least 1 quest, and this quest MUST be about acquiring their first Pokemon.\n"
 	prompt += "CRITICAL: You MUST explicitly instruct the player to talk to one of the following people who are physically standing in their starting area:\n"
 	prompt += "LOCAL NPCs:\n" + local_npcs_str + "\n\n"
-	prompt += intro_narrative
-	
+	prompt += intro_narrative + "\n\n"
+	prompt += "CRITICAL JSON RULES:\n"
+	prompt += "- Output ONLY valid JSON. No reasoning, no commentary, no thinking — just the JSON object.\n"
+	prompt += "- Every string value must be clean, final text. Do NOT include internal reasoning, notes-to-self, or corrections inside any JSON field.\n"
+	prompt += "- The quest title must be short and clean (3-6 words, e.g. 'Meet Professor Elm').\n"
+	prompt += "- The quest description MUST be a non-empty sentence telling the player exactly what to do and where to go. Example: 'Travel to the Starfall Lab and speak with Professor Elm to choose your starter Pokemon.'\n"
+
 	var schema = {
 		"type": "object",
 		"properties": {
 			"quest": {
 				"type": "object",
 				"properties": {
-					"id": {"type": "string", "description": "e.g. main_intro_quest"},
-					"title": {"type": "string"},
-					"description": {"type": "string"}
-				}
+					"id": {"type": "string", "description": "A short snake_case quest ID like 'get_first_pokemon'."},
+					"title": {"type": "string", "description": "A short, clean quest title (3-6 words). No reasoning or commentary."},
+					"description": {"type": "string", "minLength": 10, "description": "REQUIRED. One clear sentence telling the player what to do and where to go. Must not be empty."},
+					"is_main_quest": {"type": "boolean", "description": "Always true for the first quest."}
+				},
+				"required": ["id", "title", "description", "is_main_quest"]
 			}
-		}
+		},
+		"required": ["quest"]
 	}
-	
+
 	logic_llm.generate_json(prompt, schema)
 
 func _on_quest_extracted(response: Dictionary, client: LLMClient):
@@ -119,10 +127,17 @@ func _on_quest_extracted(response: Dictionary, client: LLMClient):
 	
 	if response.has("quest"):
 		var q = response.quest
+		# Ensure is_main_quest is always set for the intro quest
+		if not q.has("is_main_quest"):
+			q["is_main_quest"] = true
+		# Safety net: ensure description is never empty
+		if not q.has("description") or str(q["description"]).strip_edges().is_empty():
+			q["description"] = str(q.get("title", "Begin your adventure")) + "."
+			print("[StoryIntro] WARNING: First quest had empty description, filled from title.")
 		GameManager.current_save.active_quests.append(q)
 		AssetManager.save_player_data(GameManager.current_save)
 		EventBus.on_quests_updated.emit()
-		story_text.text += "\n\n[b][color=green]New Quest Added:[/color][/b] " + q.title
+		story_text.text += "\n\n[b][color=green]New Quest Added:[/color][/b] " + q.title + "\n" + q.description
 
 	begin_btn.disabled = false
 

@@ -183,27 +183,34 @@ func _start_stage_2_zones():
 	
 	var numZones = 5
 
-	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
+	var context = "Theme: %s\n" % current_world_data.theme_prompt
+	context += "World Name: %s\n" % current_world_data.name
+	context += "World Description: %s\n" % current_world_data.description
+	context += "Plot Summary: %s\n" % current_world_data.plot_summary
+	context += "Track A (Player's Personal Quest): %s\n" % current_world_data.track_a_personal_quest
+	context += "Track B (External Threat/Disruptor): %s\n" % current_world_data.track_b_disruptor
+	context += "Convergence Point: %s\n" % current_world_data.convergence_point
+	context += "Resolution: %s\n" % current_world_data.resolution
 
 	var schema = {
 		"type": "OBJECT",
 		"properties": {
 			"zones": {
 				"type": "ARRAY",
-				"description": "Create exactly %d distinct biomes/zones that the player will traverse in order." % numZones,
+				"description": "Create exactly %d distinct biomes/zones that the player will traverse in order. Each zone must serve a unique narrative purpose in the story." % numZones,
 				"items": {
 					"type": "OBJECT",
 					"properties": {
 						"id": {"type": "STRING"},
 						"name": {"type": "STRING"},
-						"description": {"type": "STRING", "description": "Name & Aesthetic (e.g. The Rustland Wastes)."},
-						"narrative_purpose": {"type": "STRING", "description": "How does this zone advance the plot? What crucial information or item is gained here?"},
+						"description": {"type": "STRING", "description": "The zone's aesthetic, atmosphere, and what makes it unique. Paint a picture of what the player sees and feels here."},
+						"narrative_purpose": {"type": "STRING", "description": "How does this zone advance the plot? What happens here that could not happen anywhere else? What does the player learn or gain?"},
 						"landmarks": {
 							"type": "ARRAY",
 							"description": "Describe 2-3 key landmarks in this zone.",
 							"items": {"type": "STRING"}
 						},
-						"apex_objective": {"type": "STRING", "description": "The Boss, Terminal, or Ritual that must be completed to clear this zone."},
+						"apex_objective": {"type": "STRING", "description": "The main challenge to clear this zone. Towns: a gym leader battle or key NPC event. Routes: surviving the journey or a trainer gauntlet. Dungeons: a boss fight, puzzle, or story climax."},
 						"validation_token": {"type": "STRING", "description": "The item or ability granted after completing the Apex Objective (e.g. 'Volcano Badge', 'Level 2 Clearance')."},
 						"hard_gates": {
 							"type": "ARRAY",
@@ -227,7 +234,7 @@ func _start_stage_2_zones():
 							},
 							"required": ["introduction", "barrier", "diversion", "conflict", "resolution"]
 						},
-						"zone_type": {"type": "INTEGER", "description": "0 for TOWN, 1 for ROUTE, 2 for DUNGEON"},
+						"zone_type": {"type": "INTEGER", "description": "0=TOWN (safe hub with buildings/shops/healing — the ONLY type that contains service buildings), 1=ROUTE (outdoor path connecting locations, wild encounters), 2=DUNGEON (dangerous enclosed area with boss/climax). Choose based on narrative role, not aesthetics."},
 						"base_level": {"type": "INTEGER", "description": "The minimum wild encounter level in this zone. Use a Regional Tier System: first zone ~2-7, second ~8-14, third ~15-22, scaling upward as the player progresses."},
 						"max_level": {"type": "INTEGER", "description": "The maximum wild encounter level in this zone. Should be a few levels above base_level."},
 						"connected_regions": {
@@ -246,10 +253,36 @@ func _start_stage_2_zones():
 	var system_prompt = """You are an expert game designer. Based on the provided theme, plot, and characters, generate a JSON structure defining the regions (zones) of the game world.
 There MUST be exactly %d zones total.
 The 'zones' array must form a cohesive node graph of interconnected areas utilizing a "Lock and Key" Geography (Metroidvania style) progression.
-Towns and Cities (Zone 0) are safe zones for narrative, healing, and Gyms/Hubs.
-Routes (Zone 1) connect towns and dungeons, and feature wild encounters.
-Dungeons (Zone 2) are for puzzles, high-tier loot, and story climaxes.
-Use the supplied Quest Unit template to ensure players hit specific milestones to progress.
+
+=== ZONE TYPE DEFINITIONS ===
+Each zone MUST be one of three types. Choose the type that fits the zone's NARRATIVE ROLE, not its name or aesthetic.
+
+TOWN (zone_type = 0):
+- The player's safe hub. A settlement, village, city, outpost, camp, or station.
+- Contains buildings the player can enter: healing facilities, shops, quest givers, gyms/arenas.
+- This is the ONLY zone type that generates buildings like healing centers, shops, and markets. These are interior locations within the town, NOT separate zones.
+- No wild encounters inside town limits.
+- Narrative role: exposition, rest, preparation, NPC conversations, receiving quests.
+
+ROUTE (zone_type = 1):
+- The connective tissue between towns and dungeons. A road, trail, forest path, mountain pass, river crossing, desert stretch, or any outdoor traversal area.
+- Features wild encounters, trainer battles, and environmental obstacles.
+- Narrative role: journey, discovery, ambush points, world-building through environmental storytelling.
+
+DUNGEON (zone_type = 2):
+- A dangerous, enclosed location the player must explore and conquer. A cave, tower, factory, sunken ship, haunted mansion, laboratory, or any hostile interior/exterior with a clear objective.
+- Features high encounter rates, puzzles, and a boss or climactic event at the end.
+- Narrative role: challenge, climax, confrontation. The apex objective lives here.
+
+=== ZONE COMPOSITION RULES ===
+1. NARRATIVE FLOW: Zones must tell the story in order. Each zone should advance the plot from the previous one. The first zone introduces the world, middle zones escalate tension, and the final zone resolves the story.
+2. STRUCTURAL PATTERN: A well-designed world alternates zone types. A typical flow is: Town → Route → Town → Route → Dungeon → Town. Never place two dungeons back-to-back. Routes should separate major locations.
+3. STARTING ZONE: The very first zone MUST be a Town (zone_type = 0). This is where the player begins, meets their first NPCs, and receives their starter.
+4. UNIQUE IDENTITY: Each zone must have a distinct theme, aesthetic, and narrative purpose. No two zones should feel like the same place. Vary biomes, architecture, and atmosphere.
+5. SERVICES BELONG IN TOWNS: Healing facilities, shops, markets, and other player services are buildings INSIDE towns. They should never be standalone zones. If the player needs to heal or buy items, they visit a town.
+6. DUNGEON PURPOSE: Every dungeon must serve a clear narrative purpose — it's where a major conflict, discovery, or boss encounter happens. Don't create a dungeon just to have one.
+7. GRAPH CONNECTIVITY: Every zone must connect to at least one other zone. The graph should be roughly linear for the main story path, with optional branches for side content.
+8. ESCALATION: Each successive zone should feel more dangerous and narratively intense than the last. Stakes rise as the player progresses.
 
 REGIONAL TIER SYSTEM (Level Scaling):
 Each zone MUST have a base_level and max_level that define the wild encounter level range.
@@ -1004,10 +1037,12 @@ func _on_llm_error(msg: String):
 	if _is_paused:
 		# Don't reset state when paused — user can resume
 		return
-	error_occurred.emit("LLM Error: " + msg)
-	current_pokemon_data = null
-	current_world_data = null
-	current_stage = GenerationStage.NONE
+	# Enter paused state instead of resetting — user can press Resume to retry
+	print("[Orchestrator] LLM Error: %s — entering paused state so you can resume." % msg)
+	_is_paused = true
+	generation_progress.emit(">> Generation FAILED: %s — Press Resume to retry." % msg)
+	generation_paused.emit()
+	error_occurred.emit("LLM Error (paused, resumable): " + msg)
 
 func _on_image_completed(texture: ImageTexture):
 	if current_pokemon_data:

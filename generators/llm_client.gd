@@ -26,11 +26,11 @@ var _is_json_request := true
 var _is_openai_request := false
 var _thinking_buffer := ""
 var _request_start_time := 0.0
-var _request_timeout := 300.0 # 5 minutes
+var _request_timeout := 600.0 # 5 minutes
 
 # Retry state
 var _retry_count: int = 0
-var _max_retries: int = 3
+var _max_retries: int = 5
 var _last_prompt: String = ""
 var _last_schema: Dictionary = {}
 
@@ -150,13 +150,18 @@ func _begin_request(prompt: String, schema: Dictionary) -> void:
 			local_model = "default"
 
 		var openai_prompt = prompt
-		if _is_json_request and not schema.is_empty():
-			openai_prompt += "\n\n" + _schema_to_prompt_text(schema)
+		var system_content = ""
+		if _is_json_request:
+			system_content = "You are a JSON generator. Output only valid JSON. No explanation, no markdown, no preamble. Start with { and end with }. You must output valid JSON. You are strictly forbidden from using single quotes (') for keys or string values. You must use double quotes (\"). Do not output excessive newlines — use at most one newline where needed. Never output long sequences of blank lines. CRITICAL: Every string value in the JSON must be clean final text. Never put reasoning, thinking, self-corrections, or commentary inside JSON string values."
+			if not schema.is_empty():
+				openai_prompt += "\n\n" + _schema_to_prompt_text(schema)
+		else:
+			system_content = "You are a helpful assistant. Respond naturally in plain text. Do not output JSON unless explicitly asked. Do not wrap your response in code blocks or markdown."
 
 		var payload = {
 			"model": local_model,
 			"messages": [
-				{"role": "system", "content": "You are a JSON generator. Output only valid JSON. No explanation, no markdown, no preamble. Start with { and end with }. You must output valid JSON. You are strictly forbidden from using single quotes (') for keys or string values. You must use double quotes (\"). Do not output excessive newlines — use at most one newline where needed. Never output long sequences of blank lines."},
+				{"role": "system", "content": system_content},
 				{"role": "user", "content": openai_prompt}
 			],
 			"stream": true
@@ -274,7 +279,6 @@ func _process(_delta):
 			_response_body.append_array(chunk)
 			var text = chunk.get_string_from_utf8()
 			# Print the live text stream as requested
-			print(text)
 			_stream_buffer += text
 			if _is_openai_request:
 				_process_openai_stream_buffer()
