@@ -40,6 +40,8 @@ var _grid_w: int = 25
 var _grid_h: int = 25
 var _grid_rows_per_chunk: int = 10
 var _grid_context_prompt: String = ""  # Shared context for all grid chunks
+var _grid_reconcile_attempts: int = 0
+const _MAX_GRID_RECONCILE_ATTEMPTS: int = 3
 
 func _ready():
 	_setup_clients()
@@ -63,6 +65,7 @@ func generate_zone(region: RegionData, world: GameWorldData = null):
 	_awaiting_grid_reconcile = false
 	_grid_chunks = []
 	_grid_chunk_index = 0
+	_grid_reconcile_attempts = 0
 
 	progress_update.emit("Generating zone metadata via AI...")
 
@@ -594,8 +597,6 @@ func _start_grid_reconciliation():
 
 func _on_grid_completed(data: Dictionary):
 	progress_update.emit("Parsing final tilemap grid...")
-	_awaiting_grid = false
-	_awaiting_grid_reconcile = false
 
 	# Parse string rows into integer arrays: "00112" -> [0, 0, 1, 1, 2]
 	var raw_grid = data.get("grid", [])
@@ -610,6 +611,63 @@ func _on_grid_completed(data: Dictionary):
 		elif typeof(row) == TYPE_ARRAY:
 			# Fallback: LLM returned integer arrays anyway
 			parsed_grid.append(row)
+
+	# Validate grid dimensions — if wrong, re-request reconciliation
+	var grid_valid = true
+	var invalid_reason = ""
+
+	if parsed_grid.size() != _grid_h:
+		grid_valid = false
+		invalid_reason = "Expected %d rows, got %d" % [_grid_h, parsed_grid.size()]
+	else:
+		for ri in range(parsed_grid.size()):
+			if parsed_grid[ri].size() != _grid_w:
+				grid_valid = false
+				invalid_reason = "Row %d has %d columns, expected %d" % [ri, parsed_grid[ri].size(), _grid_w]
+				break
+
+	if not grid_valid:
+		_grid_reconcile_attempts += 1
+		print("[ZoneGenerator] Grid dimensions invalid: %s (attempt %d/%d)" % [invalid_reason, _grid_reconcile_attempts, _MAX_GRID_RECONCILE_ATTEMPTS])
+		if _grid_reconcile_attempts < _MAX_GRID_RECONCILE_ATTEMPTS:
+			progress_update.emit("Grid dimensions wrong (%s), re-requesting..." % invalid_reason)
+			# Feed the broken grid back through reconciliation so the LLM can fix it
+			_grid_chunks.clear()
+			var string_rows: Array = []
+			for row in raw_grid:
+				if typeof(row) == TYPE_STRING:
+					string_rows.append(row)
+				elif typeof(row) == TYPE_ARRAY:
+					var s = ""
+					for c in row:
+						s += str(c)
+					string_rows.append(s)
+			_grid_chunks.append(string_rows)
+			_start_grid_reconciliation()
+			return
+		else:
+			# Max retries hit — force-fix dimensions so the game can continue
+			print("[ZoneGenerator] Max grid retries reached, force-fixing dimensions.")
+			# Fix row count
+			while parsed_grid.size() < _grid_h:
+				var fill_row: Array = []
+				fill_row.resize(_grid_w)
+				fill_row.fill(0)
+				parsed_grid.append(fill_row)
+			if parsed_grid.size() > _grid_h:
+				parsed_grid.resize(_grid_h)
+			# Fix column count per row
+			for ri in range(parsed_grid.size()):
+				if parsed_grid[ri].size() < _grid_w:
+					while parsed_grid[ri].size() < _grid_w:
+						parsed_grid[ri].append(0)
+				elif parsed_grid[ri].size() > _grid_w:
+					parsed_grid[ri] = parsed_grid[ri].slice(0, _grid_w)
+
+	_awaiting_grid = false
+	_awaiting_grid_reconcile = false
+	_grid_reconcile_attempts = 0
+
 	current_zone_data.grid = parsed_grid
 
 	# Validate and fix NPC/object/transition positions against the actual grid
@@ -653,6 +711,8 @@ func _validate_and_fix_positions():
 	# Helper: check if a tile is walkable and not inside a building
 	var _is_valid_placement = func(x: int, y: int) -> bool:
 		if x < 0 or y < 0 or y >= grid_h or x >= grid_w:
+			return false
+		if x >= grid[y].size():
 			return false
 		var tile_id = grid[y][x]
 		if tile_id in solid_ids:
@@ -808,7 +868,7 @@ func _validate_reachability(grid: Array, grid_w: int, grid_h: int, solid_ids: Ar
 			var ny = pos.y + dir.y
 			var key = "%d,%d" % [nx, ny]
 			if nx >= 0 and ny >= 0 and nx < grid_w and ny < grid_h and not reachable.has(key):
-				if not (grid[ny][nx] in solid_ids):
+				if nx < grid[ny].size() and not (grid[ny][nx] in solid_ids):
 					reachable[key] = true
 					queue.append(Vector2i(nx, ny))
 
@@ -836,7 +896,7 @@ func _carve_path_toward(grid: Array, grid_w: int, grid_h: int, from: Vector2i, t
 
 	while current != to and steps < max_steps:
 		# Clear the current tile if it's solid
-		if current.x >= 0 and current.y >= 0 and current.x < grid_w and current.y < grid_h:
+		if current.x >= 0 and current.y >= 0 and current.x < grid_w and current.y < grid_h and current.x < grid[current.y].size():
 			if grid[current.y][current.x] in solid_ids:
 				grid[current.y][current.x] = 0
 				print("[ZoneGenerator] CARVE: Cleared solid tile at (%d,%d) to create path" % [current.x, current.y])

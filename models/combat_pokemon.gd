@@ -13,7 +13,8 @@ var sp_attack: int
 var sp_defense: int
 var speed: int
 
-var status_effect: String = ""
+var status_effect: String = ""  # Primary status: burn, poison, paralysis, sleep, freeze
+var volatile_statuses: Array[String] = []  # Volatile: confusion, flinch (can stack with primary)
 var stat_stages: Dictionary = {
 	"attack": 0,
 	"defense": 0,
@@ -98,8 +99,15 @@ func get_effective_stat(stat_name: String) -> int:
 	return int(max(1, val))
 
 func apply_status(new_status: String) -> bool:
+	var volatile = ["confusion", "flinch"]
+	if new_status in volatile:
+		if new_status in volatile_statuses:
+			return false  # Already has this volatile status
+		volatile_statuses.append(new_status)
+		return true
+	# Primary statuses — only one at a time
 	if status_effect != "": return false
-	var valid_statuses = ["burn", "poison", "paralysis", "sleep", "freeze", "confusion", "flinch"]
+	var valid_statuses = ["burn", "poison", "paralysis", "sleep", "freeze"]
 	if new_status in valid_statuses:
 		status_effect = new_status
 		return true

@@ -37,6 +37,27 @@ var _current_effect_move_index: int = -1
 
 var _is_paused: bool = false
 
+# --- Parallel execution state ---
+# Parallel pokedex + narratives after Stage 2
+var _pokedex_llm_client: LLMClient = null
+var _narratives_complete: bool = false
+var _pokedex_complete: bool = false
+
+# Parallel zone encounters (3b) + moves base (4a) after pokedex
+var _encounters_llm_client: LLMClient = null
+var _encounters_complete: bool = false
+var _moves_base_complete: bool = false
+
+# Parallel move effects (Stage 4c)
+var _parallel_effect_clients: Array = []  # Array of LLMClient
+var _parallel_effects_completed: int = 0
+var _parallel_effects_total: int = 0
+
+# Parallel zone generation (Stage 5)
+var _active_zone_generators: Array = []  # Array of ZoneGenerator nodes
+var _parallel_zones_completed: int = 0
+var _parallel_zones_total: int = 0
+
 func _ready():
 	_setup_clients()
 
@@ -61,8 +82,21 @@ func stop_generation() -> void:
 		return
 	_is_paused = true
 	llm_client.cancel_request()
-	# Also cancel the zone generator's LLM client if we're in that stage
-	if current_stage == GenerationStage.WORLD_ZONES_ASSETS and _current_zone_generator:
+	# Cancel parallel pokedex client
+	if _pokedex_llm_client and _pokedex_llm_client.is_inside_tree():
+		_pokedex_llm_client.cancel_request()
+	# Cancel parallel encounters client
+	if _encounters_llm_client and _encounters_llm_client.is_inside_tree():
+		_encounters_llm_client.cancel_request()
+	# Cancel all parallel move effect clients
+	for client in _parallel_effect_clients:
+		if client and client.is_inside_tree():
+			client.cancel_request()
+	# Cancel all parallel zone generators
+	for gen in _active_zone_generators:
+		if gen and gen.is_inside_tree():
+			gen.llm_client.cancel_request()
+	if _current_zone_generator and _current_zone_generator.is_inside_tree():
 		_current_zone_generator.llm_client.cancel_request()
 	generation_progress.emit(">> Generation STOPPED at stage: " + _stage_name(current_stage))
 	generation_paused.emit()
@@ -74,8 +108,20 @@ func resume_generation() -> void:
 	generation_progress.emit(">> RESUMING generation at stage: " + _stage_name(current_stage))
 	generation_resumed.emit()
 	if current_stage == GenerationStage.WORLD_ZONES_ASSETS:
-		# Zone assets use a separate zone generator with its own LLM client
-		_generate_next_zone()
+		_restart_parallel_zones()
+	elif current_stage == GenerationStage.WORLD_MOVES_EFFECTS:
+		_restart_parallel_effects()
+	elif current_stage == GenerationStage.WORLD_ZONE_NARRATIVES and not _pokedex_complete:
+		# Narratives were running in parallel with pokedex — restart both
+		_generate_next_zone_narrative()
+		_start_stage_3_pokedex_parallel()
+	elif current_stage == GenerationStage.WORLD_ZONE_ENCOUNTERS and not _moves_base_complete:
+		# Encounters were running in parallel with moves base — restart both
+		_start_stage_3b_zone_encounters()
+		_start_stage_4a_moves_base_parallel()
+	elif current_stage == GenerationStage.WORLD_MOVES_BASE and not _encounters_complete:
+		_start_stage_3b_zone_encounters()
+		_start_stage_4a_moves_base_parallel()
 	else:
 		# All other stages use the main llm_client — re-send the exact same request
 		llm_client.resume_last_request()
@@ -316,7 +362,8 @@ func _start_zone_narratives():
 func _generate_next_zone_narrative():
 	if _pending_narrative_zones.is_empty():
 		print("[Orchestrator] All zone narrative blocks generated.")
-		_start_stage_3_moves()
+		_narratives_complete = true
+		_check_parallel_stage_2b_3_complete()
 		return
 
 	var zone = _pending_narrative_zones[0]
@@ -400,23 +447,49 @@ func _process_zone_narrative(data: Dictionary):
 	# Pop the successfully processed zone and advance index
 	_pending_narrative_zones.pop_front()
 	_current_narrative_zone_index += 1
-	_generate_next_zone_narrative()
 
-# --- Stage 3: Pokedex ---
-func _start_stage_3_moves():
-	print("\n>>> Stage 3: Pokedex\n")
-	
-	current_stage = GenerationStage.WORLD_POKEDEX
-	generation_stage_changed.emit(current_stage)
-	
+	if _pending_narrative_zones.is_empty():
+		print("[Orchestrator] All zone narrative blocks generated.")
+		_narratives_complete = true
+		_check_parallel_stage_2b_3_complete()
+	else:
+		_generate_next_zone_narrative()
+
+func _check_parallel_stage_2b_3_complete():
+	# Both zone narratives AND pokedex must complete before we proceed
+	if _narratives_complete and _pokedex_complete:
+		print("[Orchestrator] Both narratives + pokedex complete. Starting parallel encounters + moves.")
+		# Now launch encounters (3b) and moves base (4a) in PARALLEL
+		_encounters_complete = false
+		_moves_base_complete = false
+		_start_stage_3b_zone_encounters()
+		_start_stage_4a_moves_base_parallel()
+	elif _narratives_complete:
+		generation_progress.emit("Zone narratives done, waiting for Pokedex to finish...")
+	elif _pokedex_complete:
+		generation_progress.emit("Pokedex done, waiting for zone narratives to finish...")
+
+# --- Stage 3: Pokedex (parallel version using dedicated LLM client) ---
+func _start_stage_3_pokedex_parallel():
+	print("\n>>> Stage 3: Pokedex (running in parallel with zone narratives)\n")
+
+	# Create a dedicated LLM client for pokedex so it runs in parallel with narratives
+	if _pokedex_llm_client and _pokedex_llm_client.is_inside_tree():
+		_pokedex_llm_client.queue_free()
+	_pokedex_llm_client = LLMClient.new()
+	_pokedex_llm_client.name = "PokedexLLMClient"
+	add_child(_pokedex_llm_client)
+	_pokedex_llm_client.generation_completed.connect(_on_pokedex_completed)
+	_pokedex_llm_client.generation_failed.connect(_on_llm_error)
+
 	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
 	context += "Zones:\n"
 	for z in current_world_data.zones:
 		var type_str = ["Town", "Route", "Dungeon"][z.zone_type]
 		context += "- %s (%s, Type: %s): %s\n" % [z.name, z.id, type_str, z.description]
-		
-	var numPokemon = 21;
-	
+
+	var numPokemon = 21
+
 	var schema = {
 		"type": "OBJECT",
 		"properties": {
@@ -449,7 +522,7 @@ func _start_stage_3_moves():
 		},
 		"required": ["pokedex"]
 	}
-	
+
 	var system_prompt = """You are an expert Pokemon game designer. Based on the provided theme, plot, and zones, generate a JSON structure defining the complete Pokedex of this world.
 There MUST be exactly %d Pokemon total.
 IMPORTANT RULES FOR GENERATING THE POKEDEX ARRAY:
@@ -457,67 +530,37 @@ IMPORTANT RULES FOR GENERATING THE POKEDEX ARRAY:
 2. Some Pokemon should be part of a 2-stage evolution line.
 3. A few Pokemon should have no evolutions (1 form only).
 4. Include 3 distinct starter evolution lines (Base -> Stage 1 -> Stage 2) suitable for the beginning of the game. These should be thematically diverse.""" % numPokemon
-	
+
 	var full_prompt = system_prompt + "\n\n" + context
-	
-	generation_progress.emit("Stage 3/4: Requesting Pokedex Data...")
-	llm_client.generate_json(full_prompt, schema)
 
-# --- Stage 4a: Base Moves ---
-func _start_stage_4a_moves_base():
-	print("\n>>> Stage 4a: Base Moves Generation\n")
-	
-	current_stage = GenerationStage.WORLD_MOVES_BASE
-	generation_stage_changed.emit(current_stage)
-	
-	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
-	context += "Pokemon List:\n"
-	for p in current_world_data.pokedex:
-		context += "- %s (ID: %s, Types: %s): %s\n" % [p.name, p.id, ", ".join(p.types), p.description]
-		
-	var numMoves: int = floor(current_world_data.pokedex.size() * 1.5)
-	
-	var schema = {
-		"type": "OBJECT",
-		"properties": {
-			"moves": {
-				"type": "ARRAY",
-				"description": "A comprehensive master list of unique, balanced, thematic moves. Generate exactly %d shared moves that cover all elemental types and mechanics." % numMoves,
-				"items": {
-					"type": "OBJECT",
-					"properties": {
-						"id": {"type": "STRING", "description": "e.g. 'scratch', 'cyber_beam'"},
-						"name": {"type": "STRING"},
-						"type": {"type": "STRING", "description": "The elemental type of the move e.g. 'Normal', 'Electric'"},
-						"tier": {"type": "INTEGER", "description": "Power Tier 1-4 based on the Core Scaling Rules."},
-						"power": {"type": "INTEGER", "description": "Base power from 0 to 150. 0 for status moves."},
-						"accuracy": {"type": "INTEGER", "description": "1 to 100 accuracy."},
-						"description": {"type": "STRING", "description": "In-game mechanical description of the move."}
-					},
-					"required": ["id", "name", "type", "power", "accuracy", "description", "tier"]
-				}
-			}
-		},
-		"required": ["moves"]
-	}
-	
-	var system_prompt = """You are an expert Pokemon game designer. Based on the theme, plot, and the generated Pokemon list, invent a list of retro-style Pokemon moves.
-Generate EXACTLY %d moves that form the master move pool for this world. 
+	generation_progress.emit("Stage 3: Requesting Pokedex Data (parallel with narratives)...")
+	_pokedex_llm_client.generate_json(full_prompt, schema)
 
-CORE SCALING RULES & MOVE GENERATION GUIDELINES:
-You must strictly adhere to the following power curve based on the "tier" of the move:
-- Tier 1 (Levels 1–10, "The Early Game"): Max Base Power (BP): 20–40. Utility moves, weak STAB moves, or basic attacks. High Accuracy (95-100%%), High PP.
-- Tier 2 (Levels 11–25, "The Mid Game"): Max Base Power (BP): 45–65. Reliable elemental attacks or moves with minor secondary effects. Medium PP.
-- Tier 3 (Levels 26–45, "The Late Game"): Max Base Power (BP): 70–90. Strong staple attacks or powerful setup moves. Lower PP.
-- Tier 4 (Levels 46+, "Ultimate Moves"): Max Base Power (BP): 95–120+. Massive damage with drawbacks. Low PP.
+func _on_pokedex_completed(data: Dictionary):
+	generation_progress.emit("Parsing Pokedex Data...")
+	var pokedex_data = data.get("pokedex", [])
+	for pd in pokedex_data:
+		var p = PokemonData.new()
+		p.id = pd.get("id", str(randi()))
+		p.name = pd.get("name", "Unknown")
+		p.types = dict_get_string_array(pd, "types")
+		p.description = pd.get("description", "")
+		p.hp = pd.get("hp", 50)
+		p.attack = pd.get("attack", 50)
+		p.defense = pd.get("defense", 50)
+		p.special_attack = pd.get("special_attack", 50)
+		p.special_defense = pd.get("special_defense", 50)
+		p.speed = pd.get("speed", 50)
+		p.evolves_to = pd.get("evolves_to", "")
+		p.evolution_requirements = pd.get("evolution_requirements", "")
+		p.movepool = []
+		p.image_prompt = pd.get("imagePrompt", "")
+		current_world_data.pokedex.append(p)
+		_pending_pokedex_images.append(p)
 
-Variety: Include a mix of Status (0 power), Physical, and Special moves.
-Thematic Consistency: Ensure the moves logically match the creatures and environment you created.
-(Note: You do not need to specify the 'effects' logic for these moves yet, just the base info.)""" % numMoves
-	var full_prompt = system_prompt + "\n\n" + context
-	
-	generation_progress.emit("Stage 4a/4c: Generating Master Move List...")
-	llm_client.generate_json(full_prompt, schema)
+	print("[Orchestrator] Pokedex generated: %d Pokemon" % current_world_data.pokedex.size())
+	_pokedex_complete = true
+	_check_parallel_stage_2b_3_complete()
 
 func _on_llm_completed(data: Dictionary):
 	if current_pokemon_data:
@@ -530,16 +573,14 @@ func _on_llm_completed(data: Dictionary):
 				_process_stage_2(data)
 			GenerationStage.WORLD_ZONE_NARRATIVES:
 				_process_zone_narrative(data)
-			GenerationStage.WORLD_POKEDEX:
-				_process_stage_3(data)
+			# WORLD_POKEDEX handled by _pokedex_llm_client -> _on_pokedex_completed
 			GenerationStage.WORLD_ZONE_ENCOUNTERS:
 				_process_stage_3b(data)
-			GenerationStage.WORLD_MOVES_BASE:
-				_process_stage_4a(data)
+			# WORLD_MOVES_BASE handled by _encounters_llm_client -> _on_moves_base_completed
 			GenerationStage.WORLD_MOVES_ASSIGNMENTS:
 				_process_stage_4b(data)
-			GenerationStage.WORLD_MOVES_EFFECTS:
-				_process_stage_4c(data)
+			# WORLD_MOVES_EFFECTS is handled by parallel clients
+			# WORLD_ZONES_ASSETS is handled by parallel zone generators
 
 func _process_pokemon_data(data: Dictionary):
 	generation_progress.emit("Received LLM data. Populating Pokemon...")
@@ -606,31 +647,11 @@ func _process_stage_2(data: Dictionary):
 		z.connected_regions = dict_get_string_array(zone_dict, "connected_regions")
 		current_world_data.zones.append(z)
 
+	# Launch zone narratives AND pokedex generation in PARALLEL
+	_narratives_complete = false
+	_pokedex_complete = false
 	_start_zone_narratives()
-
-func _process_stage_3(data: Dictionary):
-	generation_progress.emit("Parsing Stage 3 Pokedex...")
-	var pokedex_data = data.get("pokedex", [])
-	for pd in pokedex_data:
-		var p = PokemonData.new()
-		p.id = pd.get("id", str(randi()))
-		p.name = pd.get("name", "Unknown")
-		p.types = dict_get_string_array(pd, "types")
-		p.description = pd.get("description", "")
-		p.hp = pd.get("hp", 50)
-		p.attack = pd.get("attack", 50)
-		p.defense = pd.get("defense", 50)
-		p.special_attack = pd.get("special_attack", 50)
-		p.special_defense = pd.get("special_defense", 50)
-		p.speed = pd.get("speed", 50)
-		p.evolves_to = pd.get("evolves_to", "")
-		p.evolution_requirements = pd.get("evolution_requirements", "")
-		p.movepool = [] # Will be populated in Stage 4
-		p.image_prompt = pd.get("imagePrompt", "")
-		current_world_data.pokedex.append(p)
-		_pending_pokedex_images.append(p)
-
-	_start_stage_3b_zone_encounters()
+	_start_stage_3_pokedex_parallel()
 
 # --- Stage 3b: Zone Encounter Assignment ---
 func _start_stage_3b_zone_encounters():
@@ -731,14 +752,86 @@ func _process_stage_3b(data: Dictionary):
 						p.found_in_zones.append(zid)
 					break
 
-	_start_stage_4a_moves_base()
+	_encounters_complete = true
+	_check_parallel_stage_3b_4a_complete()
 
-func _process_stage_4a(data: Dictionary):
-	generation_progress.emit("Parsed Stage 4a Moves...")
+# --- Stage 4a: Base Moves (parallel version using dedicated LLM client) ---
+func _start_stage_4a_moves_base_parallel():
+	print("\n>>> Stage 4a: Base Moves Generation (parallel with encounters)\n")
+
+	# Create a dedicated LLM client for moves base
+	if _encounters_llm_client and _encounters_llm_client.is_inside_tree():
+		_encounters_llm_client.queue_free()
+	_encounters_llm_client = LLMClient.new()
+	_encounters_llm_client.name = "MovesBaseLLMClient"
+	add_child(_encounters_llm_client)
+	_encounters_llm_client.generation_completed.connect(_on_moves_base_completed)
+	_encounters_llm_client.generation_failed.connect(_on_llm_error)
+
+	var context = "Theme: %s\nPlot: %s\n" % [current_world_data.theme_prompt, current_world_data.plot_summary]
+	context += "Pokemon List:\n"
+	for p in current_world_data.pokedex:
+		context += "- %s (ID: %s, Types: %s): %s\n" % [p.name, p.id, ", ".join(p.types), p.description]
+
+	var numMoves: int = floor(current_world_data.pokedex.size() * 1.5)
+
+	var schema = {
+		"type": "OBJECT",
+		"properties": {
+			"moves": {
+				"type": "ARRAY",
+				"description": "A comprehensive master list of unique, balanced, thematic moves. Generate exactly %d shared moves that cover all elemental types and mechanics." % numMoves,
+				"items": {
+					"type": "OBJECT",
+					"properties": {
+						"id": {"type": "STRING", "description": "e.g. 'scratch', 'cyber_beam'"},
+						"name": {"type": "STRING"},
+						"type": {"type": "STRING", "description": "The elemental type of the move e.g. 'Normal', 'Electric'"},
+						"tier": {"type": "INTEGER", "description": "Power Tier 1-4 based on the Core Scaling Rules."},
+						"power": {"type": "INTEGER", "description": "Base power from 0 to 150. 0 for status moves."},
+						"accuracy": {"type": "INTEGER", "description": "1 to 100 accuracy."},
+						"description": {"type": "STRING", "description": "In-game mechanical description of the move."}
+					},
+					"required": ["id", "name", "type", "power", "accuracy", "description", "tier"]
+				}
+			}
+		},
+		"required": ["moves"]
+	}
+
+	var system_prompt = """You are an expert Pokemon game designer. Based on the theme, plot, and the generated Pokemon list, invent a list of retro-style Pokemon moves.
+Generate EXACTLY %d moves that form the master move pool for this world.
+
+CORE SCALING RULES & MOVE GENERATION GUIDELINES:
+You must strictly adhere to the following power curve based on the "tier" of the move:
+- Tier 1 (Levels 1–10, "The Early Game"): Max Base Power (BP): 20–40. Utility moves, weak STAB moves, or basic attacks. High Accuracy (95-100%%), High PP.
+- Tier 2 (Levels 11–25, "The Mid Game"): Max Base Power (BP): 45–65. Reliable elemental attacks or moves with minor secondary effects. Medium PP.
+- Tier 3 (Levels 26–45, "The Late Game"): Max Base Power (BP): 70–90. Strong staple attacks or powerful setup moves. Lower PP.
+- Tier 4 (Levels 46+, "Ultimate Moves"): Max Base Power (BP): 95–120+. Massive damage with drawbacks. Low PP.
+
+Variety: Include a mix of Status (0 power), Physical, and Special moves.
+Thematic Consistency: Ensure the moves logically match the creatures and environment you created.
+(Note: You do not need to specify the 'effects' logic for these moves yet, just the base info.)""" % numMoves
+	var full_prompt = system_prompt + "\n\n" + context
+
+	generation_progress.emit("Stage 4a: Generating Master Move List (parallel with encounters)...")
+	_encounters_llm_client.generate_json(full_prompt, schema)
+
+func _on_moves_base_completed(data: Dictionary):
+	generation_progress.emit("Parsed Moves Base Data...")
 	current_world_data.moves = data.get("moves", [])
-	
-	# Pass execution to 4b
-	_start_stage_4b_assignments()
+	print("[Orchestrator] Moves base generated: %d moves" % current_world_data.moves.size())
+	_moves_base_complete = true
+	_check_parallel_stage_3b_4a_complete()
+
+func _check_parallel_stage_3b_4a_complete():
+	if _encounters_complete and _moves_base_complete:
+		print("[Orchestrator] Both encounters + moves base complete. Starting move assignments.")
+		_start_stage_4b_assignments()
+	elif _encounters_complete:
+		generation_progress.emit("Encounters done, waiting for moves base to finish...")
+	elif _moves_base_complete:
+		generation_progress.emit("Moves base done, waiting for encounters to finish...")
 
 # --- Stage 4b: Move Assignments ---
 func _start_stage_4b_assignments():
@@ -818,28 +911,38 @@ func _process_stage_4b(data: Dictionary):
 			
 	_start_stage_4c_effects()
 
-# --- Stage 4c: Move Effects (one LLM call per move) ---
+# --- Stage 4c: Move Effects (ALL fired in parallel) ---
 func _start_stage_4c_effects():
-	print("\n>>> Stage 4c: Move Effects Generation (per-move)\n")
+	print("\n>>> Stage 4c: Move Effects Generation (ALL %d in parallel)\n" % current_world_data.moves.size())
 
 	current_stage = GenerationStage.WORLD_MOVES_EFFECTS
 	generation_stage_changed.emit(current_stage)
 
 	_pending_effect_moves = current_world_data.moves.duplicate()
 	_total_effect_moves = _pending_effect_moves.size()
-	_current_effect_move_index = -1
+	_parallel_effects_completed = 0
+	_parallel_effects_total = _total_effect_moves
 
-	_generate_next_move_effect()
+	# Clean up any old clients
+	for c in _parallel_effect_clients:
+		if c and c.is_inside_tree():
+			c.queue_free()
+	_parallel_effect_clients.clear()
 
-func _generate_next_move_effect():
-	if _pending_effect_moves.is_empty():
-		_finish_stage_4c()
-		return
+	generation_progress.emit("Stage 4c: Firing %d move effect requests in parallel..." % _parallel_effects_total)
 
-	var move = _pending_effect_moves[0]
-	var current_num = _current_effect_move_index + 2
+	# Fire ALL move effect requests at once, each with its own LLM client
+	for i in range(_pending_effect_moves.size()):
+		var move = _pending_effect_moves[i]
+		_fire_single_move_effect(move, i)
 
-	generation_progress.emit("Stage 4c: Generating effect %d/%d: %s..." % [current_num, _total_effect_moves, move.get("name", "?")])
+func _fire_single_move_effect(move: Dictionary, index: int):
+	var client = LLMClient.new()
+	client.name = "MoveEffectClient_%d" % index
+	add_child(client)
+	_parallel_effect_clients.append(client)
+	client.generation_completed.connect(_on_parallel_effect_completed)
+	client.generation_failed.connect(_on_llm_error)
 
 	var schema = {
 		"type": "OBJECT",
@@ -874,48 +977,14 @@ func _generate_next_move_effect():
 	var prompt = """You are an expert Pokemon game programmer. Generate the mechanical effects array for this single move.
 You MUST construct the "effects" array using ONLY the exact values described below. Do NOT invent new actions, targets, stats, or status types.
 
-TRIGGERS (when the effect activates):
-- 'on_hit': Activates when the move successfully hits the target.
-- 'on_use': Activates immediately when the move is used, regardless of hit or miss. Use for self-buffing or setup moves.
-- 'on_miss': Activates only when the move fails to hit.
+TRIGGERS: 'on_hit', 'on_use', 'on_miss'
+ACTIONS: 'deal_damage', 'apply_status', 'modify_stat', 'heal', 'recoil', 'lifesteal'
+TARGETS: 'enemy', 'self', 'all_enemies'
+STATUS TYPES: 'burn', 'freeze', 'paralysis', 'poison', 'sleep', 'confusion', 'flinch'
+STATS: 'attack', 'defense', 'special_attack', 'special_defense', 'speed', 'accuracy', 'evasion'
+CONDITION: {'chance': 0.0-1.0} for probabilistic effects.
 
-ACTIONS (what the effect does):
-- 'deal_damage': Deals direct HP damage to the target based on the move's power stat. Most attacking moves have this.
-- 'apply_status': Inflicts a status condition on the target. Requires 'status_type'. Often paired with a 'condition' chance.
-- 'modify_stat': Raises or lowers a combat stat by a number of stages. Requires 'stat' and 'stages' (positive = buff, negative = debuff).
-- 'heal': Restores HP to the target as a percentage of their max HP. Requires 'percent' (0.0 to 1.0).
-- 'recoil': The user takes self-damage as a percentage of the damage they just dealt. Requires 'percent' (0.0 to 1.0). This is a drawback.
-- 'lifesteal': The user heals for a percentage of the damage they just dealt. Requires 'percent' (0.0 to 1.0).
-
-TARGETS (who the effect applies to):
-- 'enemy': The opposing Pokemon being attacked.
-- 'self': The Pokemon using the move.
-- 'all_enemies': All opposing Pokemon (for multi-target moves).
-
-STATUS TYPES (for 'apply_status' action):
-- 'burn': Fire damage over time each turn. Also reduces the target's physical attack power.
-- 'freeze': Target is completely frozen and cannot act. May thaw randomly.
-- 'paralysis': Target's speed is drastically reduced. Has a chance to be fully paralyzed and skip their turn.
-- 'poison': Poison damage over time each turn.
-- 'sleep': Target falls asleep and cannot take any actions for several turns.
-- 'confusion': Target may hurt itself instead of executing its move.
-- 'flinch': Target flinches and loses their turn. Only works if the user moves first.
-
-STATS (for 'modify_stat' action):
-- 'attack': Physical attack power.
-- 'defense': Physical damage resistance.
-- 'special_attack': Special/magical attack power.
-- 'special_defense': Special/magical damage resistance.
-- 'speed': Determines turn order. Higher speed moves first.
-- 'accuracy': Chance of moves hitting the target.
-- 'evasion': Chance of dodging incoming moves.
-
-CONDITION (optional, for probabilistic effects):
-- 'chance': A float between 0.0 and 1.0 representing the probability this effect triggers (e.g. 0.3 = 30%% chance).
-
-A move can have multiple effects. For example, an attack that also has a chance to burn would have a 'deal_damage' effect AND an 'apply_status' effect with a condition chance.
-Status-only moves (power = 0) should NOT include 'deal_damage'.
-Attacking moves (power > 0) should almost always include 'deal_damage' as their first effect.
+Attacking moves (power > 0) should have 'deal_damage' as first effect. Status moves (power = 0) should NOT have 'deal_damage'.
 
 --- MOVE TO GENERATE EFFECTS FOR ---
 Name: %s
@@ -926,9 +995,9 @@ Accuracy: %s
 Description: %s
 """ % [move.get("name", ""), move.get("id", ""), move.get("type", ""), move.get("power", 0), move.get("accuracy", 100), move.get("description", "")]
 
-	llm_client.generate_json(prompt, schema)
+	client.generate_json(prompt, schema)
 
-func _process_stage_4c(data: Dictionary):
+func _on_parallel_effect_completed(data: Dictionary):
 	var mid = data.get("move_id", "")
 	var efs = data.get("effects", [])
 
@@ -938,10 +1007,36 @@ func _process_stage_4c(data: Dictionary):
 				current_world_data.moves[i]["effects"] = efs
 				break
 
-	# Pop the successfully processed move and advance index
-	_pending_effect_moves.pop_front()
-	_current_effect_move_index += 1
-	_generate_next_move_effect()
+	_parallel_effects_completed += 1
+	generation_progress.emit("Stage 4c: Move effects %d/%d complete..." % [_parallel_effects_completed, _parallel_effects_total])
+
+	if _parallel_effects_completed >= _parallel_effects_total:
+		print("[Orchestrator] All %d move effects generated in parallel!" % _parallel_effects_total)
+		# Clean up parallel clients
+		for c in _parallel_effect_clients:
+			if c and c.is_inside_tree():
+				c.queue_free()
+		_parallel_effect_clients.clear()
+		_pending_effect_moves.clear()
+		_finish_stage_4c()
+
+func _restart_parallel_effects():
+	# For resume after pause — re-fire any moves that don't have effects yet
+	var remaining: Array = []
+	for move in current_world_data.moves:
+		if not move.has("effects") or move.get("effects", []).is_empty():
+			remaining.append(move)
+	if remaining.is_empty():
+		_finish_stage_4c()
+		return
+	_parallel_effects_completed = _parallel_effects_total - remaining.size()
+	for c in _parallel_effect_clients:
+		if c and c.is_inside_tree():
+			c.queue_free()
+	_parallel_effect_clients.clear()
+	generation_progress.emit("Resuming %d remaining move effects in parallel..." % remaining.size())
+	for i in range(remaining.size()):
+		_fire_single_move_effect(remaining[i], i)
 
 func _finish_stage_4c():
 	generation_progress.emit("All move effects generated!")
@@ -963,57 +1058,97 @@ func _process_next_image():
 	image_client.generate_image(final_prompt)
 
 func _start_stage_5_zones():
-	print(">>> Stage 5: Zone Map and NPCs Assets\n")
+	print(">>> Stage 5: Zone Map and NPCs Assets (ALL in parallel)\n")
 	current_stage = GenerationStage.WORLD_ZONES_ASSETS
 	generation_stage_changed.emit(current_stage)
-	
+
 	_pending_zones.clear()
 	_pending_zones.append_array(current_world_data.zones)
 	_total_zones = _pending_zones.size()
-	
-	_generate_next_zone()
+	_parallel_zones_completed = 0
+	_parallel_zones_total = _total_zones
 
-func _generate_next_zone():
+	# Clean up old generators
+	for gen in _active_zone_generators:
+		if gen and gen.is_inside_tree():
+			gen.queue_free()
+	_active_zone_generators.clear()
 	if _current_zone_generator:
 		_current_zone_generator.queue_free()
 		_current_zone_generator = null
-		
-	if _pending_zones.is_empty():
-		_finish_world_generation()
-		return
-		
-	var region = _pending_zones[0]
-	var current = _total_zones - _pending_zones.size() + 1
-	generation_progress.emit("Generating Level %d of %d: %s..." % [current, _total_zones, region.name])
-	
-	_current_zone_generator = load("res://generators/zone_generator.gd").new()
-	add_child(_current_zone_generator)
-	_current_zone_generator.progress_update.connect(func(msg): generation_progress.emit(msg))
-	_current_zone_generator.error_occurred.connect(_on_llm_error)
-	_current_zone_generator.generation_complete.connect(_on_zone_generated)
-	
-	_current_zone_generator.generate_zone(region, current_world_data)
 
-func _on_zone_generated(zone_data: ZoneGenerationData):
-	# Pop the successfully completed zone
-	_pending_zones.pop_front()
+	generation_progress.emit("Stage 5: Launching %d zone generators in parallel..." % _parallel_zones_total)
 
+	# Fire ALL zone generators at once
+	for i in range(_pending_zones.size()):
+		var region = _pending_zones[i]
+		_launch_zone_generator(region, i + 1)
+
+func _launch_zone_generator(region: RegionData, zone_num: int):
+	var gen = load("res://generators/zone_generator.gd").new()
+	add_child(gen)
+	_active_zone_generators.append(gen)
+	gen.progress_update.connect(func(msg): generation_progress.emit("[Zone %d] %s" % [zone_num, msg]))
+	gen.error_occurred.connect(_on_llm_error)
+	gen.generation_complete.connect(_on_parallel_zone_generated.bind(region))
+	generation_progress.emit("Launching zone %d/%d: %s..." % [zone_num, _parallel_zones_total, region.name])
+	gen.generate_zone(region, current_world_data)
+
+func _on_parallel_zone_generated(zone_data: ZoneGenerationData, region: RegionData):
+	_parallel_zones_completed += 1
+	generation_progress.emit("Zone completed (%d/%d): %s" % [_parallel_zones_completed, _parallel_zones_total, region.name])
+
+	# Remove completed zone from pending
+	var idx = _pending_zones.find(region)
+	if idx >= 0:
+		_pending_zones.remove_at(idx)
+
+	# Queue building interiors for generation
+	var new_interiors: Array[RegionData] = []
 	for b in zone_data.buildings:
 		var interior = RegionData.new()
 		interior.id = b.interior_zone_id
 		interior.name = b.name + " Interior"
 		interior.description = "The interior of " + b.name
-		interior.zone_type = 2 # Dungeon/POI type for smaller enclosed spaces
-		interior.connected_regions.append(zone_data.zone_id) # Link back to parent town
-		
-		# Add this new interior region to the absolute world map
+		interior.zone_type = 2
+		interior.connected_regions.append(zone_data.zone_id)
 		current_world_data.zones.append(interior)
-		
-		# Immediately queue it up to be generated
-		_pending_zones.append(interior)
-		_total_zones += 1
-		
-	_generate_next_zone()
+		new_interiors.append(interior)
+
+	if new_interiors.size() > 0:
+		# Launch interior zone generators in parallel too
+		_parallel_zones_total += new_interiors.size()
+		_total_zones += new_interiors.size()
+		for interior_region in new_interiors:
+			_pending_zones.append(interior_region)
+			_launch_zone_generator(interior_region, _parallel_zones_total)
+
+	# Check if ALL zones (including interiors) are done
+	if _parallel_zones_completed >= _parallel_zones_total:
+		print("[Orchestrator] All %d zones generated in parallel!" % _parallel_zones_total)
+		# Clean up
+		for gen in _active_zone_generators:
+			if gen and gen.is_inside_tree():
+				gen.queue_free()
+		_active_zone_generators.clear()
+		_finish_world_generation()
+
+func _restart_parallel_zones():
+	# For resume after pause — re-launch generators for any zones still pending
+	for gen in _active_zone_generators:
+		if gen and gen.is_inside_tree():
+			gen.queue_free()
+	_active_zone_generators.clear()
+
+	if _pending_zones.is_empty():
+		_finish_world_generation()
+		return
+
+	_parallel_zones_completed = _parallel_zones_total - _pending_zones.size()
+	generation_progress.emit("Resuming %d remaining zones in parallel..." % _pending_zones.size())
+	for i in range(_pending_zones.size()):
+		var region = _pending_zones[i]
+		_launch_zone_generator(region, _parallel_zones_completed + i + 1)
 
 func _finish_world_generation():
 	generation_progress.emit("World Generation Complete!")

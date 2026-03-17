@@ -95,6 +95,13 @@ func get_type_multiplier(move_type: String, target_types: Array) -> float:
 func _execute_move(attacker: CombatPokemon, defender: CombatPokemon, move: Dictionary, is_player: bool):
 	EventBus.on_attack_started.emit(attacker, defender, move)
 	
+	# Flinch prevents action and clears immediately (volatile status)
+	if "flinch" in attacker.volatile_statuses:
+		attacker.volatile_statuses.erase("flinch")
+		log_message.emit("%s flinched and couldn't move!" % attacker.base_data.name)
+		await get_tree().create_timer(1.2).timeout
+		return
+
 	if attacker.status_effect == "paralysis" and randf() < 0.25:
 		log_message.emit("%s is fully paralyzed!" % attacker.base_data.name)
 		await get_tree().create_timer(1.2).timeout
@@ -117,6 +124,24 @@ func _execute_move(attacker: CombatPokemon, defender: CombatPokemon, move: Dicti
 			log_message.emit("%s is frozen solid!" % attacker.base_data.name)
 			await get_tree().create_timer(1.2).timeout
 			return
+	# Confusion check (volatile status, checked after primary status)
+	if "confusion" in attacker.volatile_statuses:
+		if randf() < 0.33:
+			attacker.volatile_statuses.erase("confusion")
+			log_message.emit("%s snapped out of confusion!" % attacker.base_data.name)
+			await get_tree().create_timer(1.2).timeout
+		else:
+			log_message.emit("%s is confused!" % attacker.base_data.name)
+			await get_tree().create_timer(1.0).timeout
+			if randf() < 0.5:
+				# Hit self in confusion: fixed formula using own attack vs own defense
+				var conf_dmg = max(1, floor(((2.0 * attacker.level / 5.0 + 2.0) * 40.0 * (float(attacker.get_effective_stat("attack")) / float(attacker.get_effective_stat("defense")))) / 50.0) + 2.0)
+				attacker.take_damage(int(conf_dmg))
+				EventBus.on_damage_dealt.emit(attacker, int(conf_dmg))
+				log_message.emit("It hurt itself in its confusion!")
+				health_changed.emit(is_player, attacker.get_health_percent())
+				await get_tree().create_timer(1.2).timeout
+				return
 			
 	var move_name = move.get("name", "Struggle")
 	log_message.emit("%s used %s!" % [attacker.base_data.name, move_name])
@@ -216,11 +241,19 @@ func _evaluate_effect(eff: Dictionary, attacker: CombatPokemon, defender: Combat
 func _deal_damage(attacker: CombatPokemon, defender: CombatPokemon, move: Dictionary, is_player: bool) -> int:
 	var power = int(move.get("power", 0))
 	if power <= 0: return 0
-	
-	var special_types = ["Fire", "Water", "Grass", "Electric", "Ice", "Psychic", "Dragon", "Dark"]
+
 	var m_type = move.get("type", "Normal")
-	var is_special = m_type in special_types
-	
+	var category = move.get("category", "").to_lower()
+	# Use category field if available, otherwise fall back to type-based split
+	var is_special: bool
+	if category == "special":
+		is_special = true
+	elif category == "physical":
+		is_special = false
+	else:
+		var special_types = ["Fire", "Water", "Grass", "Electric", "Ice", "Psychic", "Dragon", "Dark"]
+		is_special = m_type in special_types
+
 	var a_stat = attacker.get_effective_stat("sp_attack") if is_special else attacker.get_effective_stat("attack")
 	var d_stat = defender.get_effective_stat("sp_defense") if is_special else defender.get_effective_stat("defense")
 	
@@ -259,13 +292,30 @@ func _deal_damage(attacker: CombatPokemon, defender: CombatPokemon, move: Dictio
 func _apply_status(target: CombatPokemon, status_type: String, is_player: bool):
 	if status_type == "" or target.is_fainted(): return
 	if target.apply_status(status_type):
-		log_message.emit("%s was afflicted with %s!" % [target.base_data.name, status_type.to_upper()])
+		match status_type:
+			"confusion":
+				log_message.emit("%s became confused!" % target.base_data.name)
+			"flinch":
+				pass  # Flinch is silent on application, shows on the victim's turn
+			_:
+				log_message.emit("%s was afflicted with %s!" % [target.base_data.name, status_type.to_upper()])
 		EventBus.on_status_applied.emit(target, status_type)
 	else:
-		log_message.emit("%s is already affected by a status condition." % target.base_data.name)
+		if status_type in ["confusion", "flinch"]:
+			pass  # Don't log failure for volatile statuses
+		else:
+			log_message.emit("%s is already affected by a status condition." % target.base_data.name)
+
+func _normalize_stat_name(stat: String) -> String:
+	# Map LLM-generated stat names to internal stat_stages keys
+	match stat:
+		"special_attack": return "sp_attack"
+		"special_defense": return "sp_defense"
+	return stat
 
 func _modify_stat(target: CombatPokemon, stat: String, stages: int, is_player: bool):
 	if target.is_fainted(): return
+	stat = _normalize_stat_name(stat)
 	var actual_change = target.modify_stat(stat, stages)
 	if actual_change > 0:
 		log_message.emit("%s's %s rose!" % [target.base_data.name, stat.capitalize()])
